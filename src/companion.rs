@@ -1,0 +1,184 @@
+use gpui::{App, Bounds, Context, FocusHandle, FontWeight, KeyDownEvent, Size, Window, WindowBounds, WindowOptions, div, point, prelude::*, px, rgb};
+use serde_json::{Value, json};
+
+pub fn mood() -> (&'static str, u32) {
+    let entries = crate::monitor::memories();
+    let recent = entries.iter().rev().find(|entry| entry["kind"] == "emotion");
+    let name = recent.and_then(|entry| {
+        let time = chrono::DateTime::parse_from_rfc3339(entry["time"].as_str()?).ok()?;
+        (chrono::Local::now().signed_duration_since(time).num_minutes() < 30).then(|| entry["text"].as_str()).flatten()
+    }).unwrap_or("calm");
+    match name {
+        "joy" => ("开心", 0xeab875),
+        "care" => ("关怀", 0xe8a46e),
+        "alert" | "urgent" => ("担忧", 0xd96b52),
+        "night" => ("晚安", 0xa69acb),
+        _ => ("平静", 0x7fa38d),
+    }
+}
+
+use gpui::{ElementInputHandler, EntityInputHandler, Pixels, UTF16Selection, Point, canvas};
+use std::ops::Range;
+
+struct Chat {
+    focus: FocusHandle,
+    input: String,
+    selection: Range<usize>,
+    marked: Option<Range<usize>>,
+    messages: Vec<Value>,
+    busy: bool,
+    error: String,
+}
+
+impl Chat {
+    fn send(&mut self, cx: &mut Context<Self>) {
+        if self.busy || self.marked.is_some() || self.input.trim().is_empty() { return; }
+        let message = std::mem::take(&mut self.input);
+        self.selection = 0..0;
+        self.marked = None;
+        self.messages.push(json!({"role":"user","content":message}));
+        self.busy = true;
+        self.error.clear();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let answer = cx.background_executor().spawn(async move { crate::cognition::chat(&message) }).await;
+            let _ = this.update(cx, |chat, cx| {
+                chat.busy = false;
+                match answer {
+                    Ok(answer) => {
+                        chat.messages.push(json!({"role":"assistant","content":answer}));
+                    }
+                    Err(error) => chat.error = error,
+                }
+                cx.notify();
+            });
+        }).detach();
+    }
+
+
+}
+
+impl Render for Chat {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let input_entity = cx.entity();
+        let input_focus = self.focus.clone();
+        let (background, foreground) = crate::notification::theme();
+        let base = rgb(background);
+        let text = rgb(foreground);
+        let (emotion, hue) = mood();
+        let accent = rgb(hue);
+        let muted = base.blend(text.opacity(0.65));
+        let mut messages = div().id("conversation").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap_4();
+        for message in &self.messages {
+            let user = message["role"] == "user";
+            messages = messages.child(div().w_full().flex().flex_col().gap_1()
+                .child(div().text_size(px(11.)).text_color(if user { muted } else { accent }).child(if user { "你" } else { "Anima" }))
+                .child(div().p_3().rounded_lg().bg(text.opacity(if user { 0.08 } else { 0.03 })).text_size(px(15.)).line_height(px(24.))
+                    .child(message["content"].as_str().unwrap_or("").to_owned())));
+        }
+        div().size_full().bg(base).text_color(text).font_family("Noto Sans CJK SC").p_5().flex().flex_col().gap_4()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|chat, event: &KeyDownEvent, window, cx| {
+                if chat.busy { return; }
+                match event.keystroke.key.as_str() {
+                    "enter" if chat.marked.is_none() => chat.send(cx),
+                    "backspace" => {
+                        let range = if chat.selection.is_empty() {
+                            let end = chat.selection.start;
+                            let start = chat.input[..end].char_indices().next_back().map_or(0, |(i,_)| i);
+                            start..end
+                        } else { chat.selection.clone() };
+                        chat.input.replace_range(range.clone(), "");
+                        chat.selection = range.start..range.start;
+                        cx.notify();
+                    }
+                    "a" if event.keystroke.modifiers.control => { chat.selection = 0..chat.input.len(); cx.notify(); }
+                    "left" | "right" | "home" | "end" => {
+                        let cursor = match event.keystroke.key.as_str() {
+                            "home" => 0, "end" => chat.input.len(),
+                            "left" => chat.input[..chat.selection.start].char_indices().next_back().map_or(0, |(i,_)| i),
+                            _ => chat.input[chat.selection.end..].chars().next().map_or(chat.input.len(), |c| chat.selection.end+c.len_utf8()),
+                        };
+                        chat.selection=cursor..cursor; cx.notify();
+                    }
+                    "v" if event.keystroke.modifiers.control => {
+                        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) { chat.replace_text_in_range(None, &text, window, cx); }
+                    }
+                    _ => {},
+                }
+            }))
+            .child(div().flex().items_center().gap_3()
+                .child(div().flex_1().flex().flex_col().child(div().font_weight(FontWeight::BOLD).text_size(px(20.)).child("Anima"))
+                    .child(div().text_size(px(12.)).text_color(accent).child(emotion))))
+            .child(messages)
+            .when(!self.error.is_empty(), |element| element.child(div().text_color(rgb(0xe8a46e)).text_sm().child(self.error.clone())))
+            .child(div().rounded_lg().p_3().border_1().border_color(accent.opacity(0.3)).min_h(px(70.))
+                .child(if self.input.is_empty() { "想和我说些什么？".into() } else { self.input.clone() })
+                .child(canvas(|_,_,_| (), move |bounds,_,window,cx| { window.handle_input(&input_focus, ElementInputHandler::new(bounds,input_entity),cx); }).w_full().h(px(1.))))
+            .child(div().flex().justify_between().items_center()
+                .child(div().text_sm().text_color(muted).child("Enter 发送"))
+                .child(div().id("send").cursor_pointer().px_4().py_2().rounded_md().bg(accent.opacity(0.22))
+                    .child(if self.busy { "处理中…" } else { "发送" }).on_click(cx.listener(|chat, _, _, cx| chat.send(cx)))))
+    }
+}
+
+pub fn open() {
+    gpui_platform::application().run(|cx: &mut App| {
+        if let Err(error) = cx.open_window(WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds { origin: point(px(0.),px(0.)), size: Size::new(px(560.),px(600.)) })),
+            app_id: Some("anima-companion".into()),
+            ..Default::default()
+        }, |window, cx| {
+            let focus = cx.focus_handle();
+            focus.focus(window, cx);
+            cx.new(|_| Chat { focus, input: String::new(), selection: 0..0, marked: None, messages: crate::cognition::history(), busy: false, error: String::new() })
+        }) {
+            eprintln!("Anima: {error}");
+            cx.quit();
+        }
+    });
+}
+
+impl Chat {
+    fn byte(&self, utf16: usize) -> usize {
+        let mut count = 0;
+        for (index, ch) in self.input.char_indices() {
+            if count >= utf16 { return index; }
+            count += ch.len_utf16();
+        }
+        self.input.len()
+    }
+    fn utf16(&self, range: Range<usize>) -> Range<usize> {
+        self.input[..range.start].encode_utf16().count()..self.input[..range.end].encode_utf16().count()
+    }
+}
+impl EntityInputHandler for Chat {
+    fn text_for_range(&mut self, range: Range<usize>, actual: &mut Option<Range<usize>>, _: &mut Window, _: &mut Context<Self>) -> Option<String> {
+        let bytes = self.byte(range.start)..self.byte(range.end);
+        *actual = Some(self.utf16(bytes.clone()));
+        Some(self.input[bytes].to_owned())
+    }
+    fn selected_text_range(&mut self, _: bool, _: &mut Window, _: &mut Context<Self>) -> Option<UTF16Selection> {
+        Some(UTF16Selection { range: self.utf16(self.selection.clone()), reversed: false })
+    }
+    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
+        self.marked.clone().map(|range| self.utf16(range))
+    }
+    fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) { self.marked = None; }
+    fn replace_text_in_range(&mut self, range: Option<Range<usize>>, text: &str, _: &mut Window, cx: &mut Context<Self>) {
+        if self.busy { return; }
+        let bytes = range.map(|r| self.byte(r.start)..self.byte(r.end)).or(self.marked.clone()).unwrap_or(self.selection.clone());
+        self.input.replace_range(bytes.clone(), text);
+        let end = bytes.start + text.len();
+        self.selection = end..end;
+        self.marked = None;
+        cx.notify();
+    }
+    fn replace_and_mark_text_in_range(&mut self, range: Option<Range<usize>>, text: &str, _: Option<Range<usize>>, window: &mut Window, cx: &mut Context<Self>) {
+        let start = range.as_ref().map(|r| self.byte(r.start)).or(self.marked.as_ref().map(|r| r.start)).unwrap_or(self.selection.start);
+        self.replace_text_in_range(range,text,window,cx);
+        if !text.is_empty() && !self.busy { self.marked = Some(start..start+text.len()); }
+    }
+    fn bounds_for_range(&mut self, _: Range<usize>, bounds: Bounds<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<Bounds<Pixels>> { Some(bounds) }
+    fn character_index_for_point(&mut self, _: Point<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<usize> { Some(self.input.encode_utf16().count()) }
+}

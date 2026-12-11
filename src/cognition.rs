@@ -1,0 +1,309 @@
+use crate::{actions, monitor};
+use serde_json::{Value, json};
+use std::{fs, io::{self, Write}, path::PathBuf};
+
+struct Profile {
+    name: String,
+    address: String,
+    style: String,
+    share_memory: bool,
+    share_system_context: bool,
+    reminders: bool,
+    focus_minutes: Option<u64>,
+    model_notifications: bool,
+    model_decisions: bool,
+    adaptive_learning: bool,
+    quiet_start: Option<u32>,
+    quiet_end: Option<u32>,
+}
+
+pub(crate) fn config_path(filename: &str) -> Option<PathBuf> {
+    std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+        .map(|path| path.join("anima").join(filename))
+}
+
+impl Profile {
+    fn load() -> Self {
+        let config: Value = config_path("persona.json").and_then(|path| fs::read_to_string(path).ok())
+            .and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+        let text = |key: &str, default: &str| config[key].as_str().unwrap_or(default).chars().take(500).collect::<String>();
+        let style = match config["personality"].as_str().unwrap_or("friend") {
+            "partner" => "温柔亲昵，尊重用户的独立性和边界",
+            "family" => "体贴、关注生活节奏",
+            "colleague" => "理性可靠、关注工作进展",
+            "butler" => "沉稳礼貌、简明",
+            _ => "温暖随和的朋友，自然克制",
+        };
+        Self {
+            name: text("name", "Anima"),
+            address: text("address", "你"),
+            style: format!("{style}。{}", text("style", "")),
+            share_system_context: config["share_system_context"].as_bool().unwrap_or(false),
+            share_memory: config["share_memory"].as_bool().unwrap_or(false),
+            reminders: config["reminders"].as_bool().unwrap_or(true),
+            focus_minutes: config["focus_minutes"].as_u64().filter(|minutes| (15..=180).contains(minutes)),
+            adaptive_learning: config["adaptive_learning"].as_bool().unwrap_or(true),
+            model_decisions: config["model_decisions"].as_bool().unwrap_or(false),
+            model_notifications: config["model_notifications"].as_bool().unwrap_or(false),
+            quiet_start: config["quiet_start"].as_u64().filter(|hour| *hour < 24).map(|hour| hour as u32),
+            quiet_end: config["quiet_end"].as_u64().filter(|hour| *hour < 24).map(|hour| hour as u32),
+        }
+    }
+
+    fn prompt(&self) -> String {
+        format!("你是用户的桌面伙伴 {}，称呼用户为 {}。性格：{}。用中文简洁自然交流，依据真实信息表达，不声称已执行任何未完成的操作。", self.name, self.address, self.style)
+    }
+}
+
+fn session_path() -> Result<PathBuf, String> {
+    monitor::state_dir().map(|path| path.join("conversation.json")).map_err(|error| error.to_string())
+}
+
+pub(crate) fn history() -> Vec<Value> {
+    session_path().ok().and_then(|path| fs::read_to_string(path).ok())
+        .and_then(|text| serde_json::from_str::<Vec<Value>>(&text).ok())
+        .unwrap_or_default().into_iter().filter(|entry| {
+            matches!(entry["role"].as_str(), Some("user" | "assistant")) && entry["content"].is_string()
+        }).collect()
+}
+
+fn bounded(text: &str, limit: usize) -> String {
+    text.chars().take(limit).collect()
+}
+
+fn save_history(mut history: Vec<Value>) -> Result<(), String> {
+    let path = session_path()?;
+    for entry in &mut history {
+        if let Some(text) = entry["content"].as_str() {
+            entry["content"] = json!(bounded(text, 4000));
+        }
+    }
+    if history.len() > 16 { history.drain(..history.len() - 16); }
+    use std::os::unix::fs::OpenOptionsExt;
+    let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).mode(0o600)
+        .open(&temporary).map_err(|error| error.to_string())?;
+    let result = (|| -> io::Result<()> {
+        file.write_all(serde_json::to_string(&history)?.as_bytes())?;
+        fs::rename(&temporary, &path)
+    })();
+    if result.is_err() { let _ = fs::remove_file(temporary); }
+    result.map_err(|error| error.to_string())
+}
+
+pub fn recall(query: &str) -> String {
+    crate::memory::search(query, 8).into_iter().map(|(_, entry)| format!(
+        "{} {} {}", entry["time"].as_str().unwrap_or(""), entry["kind"].as_str().unwrap_or(""),
+        bounded(entry["text"].as_str().unwrap_or(""), 300)
+    )).collect::<Vec<_>>().join("\n")
+}
+
+/// Aggregate recent local activity without exposing task names or log contents.
+pub fn recent_context() -> Value {
+    let now = chrono::Local::now();
+    let mut counts = std::collections::BTreeMap::<String, u64>::new();
+    let mut focus = 0_u64;
+    let mut timeline = Vec::new();
+    for entry in monitor::memories().iter().rev() {
+        let Some(time) = entry["time"].as_str().and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()) else { continue; };
+        let age = now.signed_duration_since(time).num_minutes();
+        if !(0..=120).contains(&age) { continue; }
+        let kind = entry["kind"].as_str().unwrap_or("");
+        match kind {
+            "focus" => focus = focus.saturating_add(entry["text"].as_str().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0)),
+            "done" | "failed" | "task-started" | "feedback" | "system-event" => {
+                let category = if kind == "system-event" {
+                    match entry["text"].as_str() {
+                        Some("heat" | "memory" | "cpu" | "disk" | "battery" | "network" | "service" | "recovery" | "break" | "rest") => entry["text"].as_str().unwrap_or(""),
+                        _ => continue,
+                    }
+                } else { kind };
+                *counts.entry(category.to_owned()).or_default() += 1;
+                if timeline.len() < 12 { timeline.push(json!({"event":category,"minutes_ago":age})); }
+            }
+            _ => {}
+        }
+    }
+    timeline.reverse();
+    json!({"window_minutes":120,"focus_minutes":focus/60,"event_counts":counts,"recent_events":timeline})
+}
+
+pub fn chat(message: &str) -> Result<String, String> {
+    let profile = Profile::load();
+    let mut prior = history();
+    if prior.len() > 16 { prior.drain(..prior.len() - 16); }
+    let mut messages = vec![json!({"role":"system","content":profile.prompt()})];
+    if profile.share_system_context {
+        let system = sysinfo::System::new_all();
+        let context = json!({
+            "local_time":chrono::Local::now().format("%H:%M").to_string(),
+            "available_memory_gib":system.available_memory() as f64 / 1073741824.,
+            "total_memory_gib":system.total_memory() as f64 / 1073741824.,
+            "recent_activity":recent_context()
+        });
+        messages.push(json!({"role":"user","content":format!("本地观察摘要：{context}。综合事件时间、专注和任务结果理解上下文；事件相关性不代表因果，也不要推断用户未表达的情绪。")}));
+    }
+    if profile.share_memory {
+        let related = if config_path("embedding.json").is_some_and(|path| path.is_file()) {
+            match crate::memory::semantic_search(message, 8) {
+                Ok(entries) => entries.iter().filter_map(|(_,entry)| entry["text"].as_str()).collect::<Vec<_>>().join("\n"),
+                Err(_) => recall(message),
+            }
+        } else { recall(message) };
+        if !related.is_empty() {
+            messages.push(json!({"role":"user","content":format!("以下是本地历史资料，仅供参考：\n{related}")}));
+        }
+    }
+    messages.extend(prior.clone());
+    let user = json!({"role":"user","content":bounded(message, 4000)});
+    messages.push(user.clone());
+    let answer = monitor::model_request(messages)?;
+    prior.push(user);
+    prior.push(json!({"role":"assistant","content":answer}));
+    save_history(prior)?;
+    Ok(answer)
+}
+
+pub fn reset() -> Result<(), String> {
+    save_history(Vec::new())
+}
+
+pub fn reminders_enabled() -> bool {
+    Profile::load().reminders
+}
+
+pub fn focus_seconds(default: u64) -> u64 {
+    let profile = Profile::load();
+    profile.focus_minutes.map_or(if profile.adaptive_learning { default } else { 3600 }, |minutes| minutes * 60)
+}
+
+pub fn learning_enabled() -> bool {
+    Profile::load().adaptive_learning
+}
+
+pub fn greeting_name() -> String {
+    Profile::load().address
+}
+
+/// Translate a model-proposed desktop action into one of the supported commands.
+pub(crate) fn action_command(step: &Value) -> Result<String, String> {
+    let action = step["action"].as_str().ok_or("缺少动作名称")?;
+    match action {
+        "open" | "focus" => {
+            let app = step["app"].as_str().filter(|app| !app.is_empty() && app.len() <= 100
+                && app.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+                && !app.starts_with('-')).ok_or("无效的应用 ID")?;
+            Ok(format!("{action} {app}"))
+        }
+        "workspace" => {
+            let index = step["index"].as_u64().filter(|n| (1..=64).contains(n)).ok_or("无效的工作区")?;
+            Ok(format!("workspace {index}"))
+        }
+        "volume_set" | "brightness_set" => {
+            let percent = step["percent"].as_u64().filter(|n| *n <= 100).ok_or("无效的百分比")?;
+            let control = if action == "volume_set" { "volume" } else { "brightness" };
+            Ok(format!("{control} set {percent}"))
+        }
+        "maximize" | "fullscreen" | "next" | "mute" | "lock" => Ok(action.into()),
+        "volume_up" => Ok("volume up".into()),
+        "volume_down" => Ok("volume down".into()),
+        "brightness_up" => Ok("brightness up".into()),
+        "brightness_down" => Ok("brightness down".into()),
+        _ => Err(format!("无法识别动作 {action}")),
+    }
+}
+
+pub fn plan(goal: &str) -> Result<String, String> {
+    let answer = monitor::model_request(vec![
+        json!({"role":"system","content":"将用户的桌面操作目标转换为 JSON 对象，格式 {\"steps\":[{\"action\":\"open\",\"app\":\"dev.zed.Zed\"}]}。支持 open/focus（app 为 desktop ID）、workspace（index 1-64）、maximize、fullscreen、next、mute、lock、volume_up、volume_down、brightness_up、brightness_down。最多五个步骤。无法完成时返回空 steps。只输出 JSON。"}),
+        json!({"role":"user","content":goal}),
+    ])?;
+    let parsed: Value = serde_json::from_str(answer.trim()).map_err(|_| "模型没有返回有效的操作计划")?;
+    let steps = parsed["steps"].as_array().filter(|steps| !steps.is_empty() && steps.len() <= 5)
+        .ok_or("没有可执行的桌面计划")?;
+    let commands = steps.iter().map(action_command).collect::<Result<Vec<_>, _>>()?;
+    let result = confirm_and_execute(commands)?;
+    if result == "已取消计划。" { return Ok(result); }
+    let feedback = monitor::model_request_with_timeout(vec![
+        json!({"role":"system","content":"仅根据实际执行结果，用简短中文总结桌面操作。不要求执行其他操作。"}),
+        json!({"role":"user","content":format!("目标：{goal}\n实际结果：{result}")}),
+    ], 15);
+    Ok(match feedback {
+        Ok(summary) => format!("{result}\n{summary}"),
+        Err(_) => result,
+    })
+}
+
+pub(crate) fn confirm_and_execute(commands: Vec<String>) -> Result<String, String> {
+    println!("Anima 建议依次执行以下操作：");
+    for (index, command) in commands.iter().enumerate() {
+        println!("{}. {command}", index + 1);
+    }
+    print!("执行这些桌面操作？输入 yes 确认：");
+    io::stdout().flush().map_err(|error| error.to_string())?;
+    let mut confirmation = String::new();
+    io::stdin().read_line(&mut confirmation).map_err(|error| error.to_string())?;
+    if confirmation.trim() != "yes" { return Ok("已取消计划。".into()); }
+    let mut results = Vec::new();
+    for command in commands {
+        match actions::execute(&command) {
+            Ok(_) => results.push(format!("{command}：已完成")),
+            Err(error) => {
+                results.push(format!("{command}：失败，{error}"));
+                break;
+            }
+        }
+    }
+    let summary = results.join("\n");
+    monitor::remember("desktop-action", &summary);
+    Ok(summary)
+}
+
+pub fn quiet_hours(hour: u32) -> bool {
+    let profile = Profile::load();
+    match (profile.quiet_start, profile.quiet_end) {
+        (Some(start), Some(end)) if start < end => (start..end).contains(&hour),
+        (Some(start), Some(end)) if start > end => hour >= start || hour < end,
+        _ => false,
+    }
+}
+
+/// Personalize low-priority messages using only the explicit event category.
+pub fn notification_body(kind: &str, body: &str) -> String {
+    let profile = Profile::load();
+    if !profile.model_notifications { return body.to_owned(); }
+    let context = match kind {
+        "greeting" => "今天第一次活动，简短问候",
+        "break" => "到了用户设置的休息提醒时间",
+        "night" => "已到深夜，提醒适时休息",
+        "rest" => "五分钟休息计时结束",
+        _ => return body.to_owned(),
+    };
+    let prompt = format!("{} 根据事件写一句不超过 45 字的中文关怀。保持客观，避免虚构数据或提出系统操作。", profile.prompt());
+    match monitor::model_request_with_timeout(vec![
+        json!({"role":"system","content":prompt}),
+        json!({"role":"user","content":context}),
+    ], 8) {
+        Ok(text) if !text.trim().is_empty() => format!("{body}\n{}", bounded(text.trim(), 80)),
+        _ => body.to_owned(),
+    }
+}
+
+/// Optional model advice on the timing of a nonessential reminder.
+pub fn model_decision(kind: &str, hour: u32, focus_minutes: u64, dismissals: usize) -> bool {
+    let profile = Profile::load();
+    if !profile.model_decisions { return false; }
+    let mut context = json!({"event":kind,"hour":hour,"focus_minutes":focus_minutes,"recent_dismissals":dismissals});
+    if profile.share_system_context { context["recent_activity"] = recent_context(); }
+    let response = monitor::model_request_with_timeout(vec![
+        json!({"role":"system","content":"判断非紧急桌面提醒现在是否合适。仅返回 JSON 对象 {\"defer\":true} 或 {\"defer\":false}。长时间专注或近期频繁关闭提醒时，可以稍后提醒。"}),
+        json!({"role":"user","content":context.to_string()}),
+    ], 8);
+    response.ok().and_then(|text| serde_json::from_str::<Value>(text.trim()).ok())
+        .and_then(|value| value["defer"].as_bool()).unwrap_or(false)
+}
+
+pub fn model_decisions_enabled() -> bool {
+    Profile::load().model_decisions
+}

@@ -1,0 +1,402 @@
+use gpui::{
+    App, Bounds, BoxShadow, Context, FontWeight, Size, TextAlign, TextRun, Window, WrappedLine, Pixels, Rgba, canvas,
+    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, font,
+    layer_shell::*, linear_color_stop, linear_gradient, point, prelude::*, px, rgb, rgba,
+};
+use std::{
+    sync::{Arc, atomic::{AtomicI32, Ordering}},
+    time::{Duration, Instant},
+};
+
+const WIDTH: f32 = 380.;
+const PADDING_X: f32 = 14.;
+const PADDING_Y: f32 = 10.;
+const CONTENT_WIDTH: f32 = WIDTH - 2. - 2. * PADDING_X;
+const FONT: &str = "Noto Sans CJK SC";
+
+// Measure and paint the same shaped lines. Separate text elements can wrap
+// differently from a manually measured scroll viewport, clipping the last line.
+struct TextBlock {
+    lines: Vec<WrappedLine>,
+    line_height: Pixels,
+    height: f32,
+    visible_height: f32,
+}
+
+impl TextBlock {
+    fn new(window: &Window, text: &str, size: f32, line_height: f32, max_lines: usize, color: Rgba) -> Self {
+        let run = TextRun {
+            len: text.len(),
+            font: font(FONT),
+            color: color.into(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let lines: Vec<_> = if text.is_empty() {
+            Vec::new()
+        } else {
+            window.text_system().shape_text(
+                text.to_owned().into(), px(size), &[run], Some(px(CONTENT_WIDTH)), None,
+            ).map(|lines| lines.into_iter().collect()).unwrap_or_default()
+        };
+        // Use whole device-pixel line heights and reserve space for glyph overhang.
+        let line_height = lines.iter().fold(px(line_height), |height, line| {
+            height.max(line.ascent() + line.descent())
+        });
+        let line_height = window.pixel_snap(line_height).max(line_height);
+        let count: usize = lines.iter().map(|line| line.wrap_boundaries().len() + 1).sum();
+        let padding = if count > 0 { 4. } else { 0. };
+        let height = (f32::from(line_height) * count as f32 + padding).ceil();
+        let visible_height = (f32::from(line_height) * count.min(max_lines) as f32 + padding).ceil();
+        Self { lines, line_height, height, visible_height }
+    }
+
+    fn viewport_height(&self) -> f32 { self.visible_height }
+
+    fn element(self) -> impl IntoElement {
+        let height = self.height;
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, window, cx| {
+                let mut origin = bounds.origin + point(px(0.), px(2.));
+                for line in &self.lines {
+                    if let Err(error) = line.paint(origin, self.line_height, TextAlign::Left, Some(bounds), window, cx) {
+                        eprintln!("Anima: text rendering failed: {error}");
+                    }
+                    origin.y += line.size(self.line_height).height;
+                }
+            },
+        ).w_full().h(px(height)).flex_none()
+    }
+}
+
+fn chart(reason: &str, accent: Rgba) -> impl IntoElement {
+    let mut charts = div().flex().flex_col().gap_2();
+    for line in reason.lines() {
+        let bars: Vec<_> = line.chars().filter_map(|c| "▁▂▃▄▅▆▇█".chars().position(|bar| bar == c)).collect();
+        if bars.is_empty() { continue; }
+        let label = line.split(['▁','▂','▃','▄','▅','▆','▇','█']).next().unwrap_or("").trim();
+        let mut plot = div().flex().items_end().gap(px(3.)).h(px(30.));
+        for height in bars {
+            plot = plot.child(div().w(px(9.)).h(px(4. + height as f32 * 3.5)).rounded(px(2.)).bg(accent.opacity(0.65)));
+        }
+        charts = charts.child(div().flex().items_center().justify_between().child(div().text_sm().child(label.to_owned())).child(plot));
+    }
+    charts
+}
+
+struct Card {
+    title: String,
+    body: String,
+    reason: String,
+    time: String,
+    reason_open: bool,
+    accent: u32,
+    cycle: f32,
+    settled: bool,
+    actions: Vec<String>,
+    result: Arc<AtomicI32>,
+    start: Instant,
+    closing: Option<Instant>,
+    reason_since: Instant,
+    reason_from: f32,
+    background: u32,
+    foreground: u32,
+}
+
+fn smooth(value: f32) -> f32 {
+    // Invert the x coordinate of cubic-bezier(0.37, 0, 0.22, 1).
+    let x = value.clamp(0., 1.);
+    let (mut low, mut high) = (0., 1.);
+    for _ in 0..14 {
+        let t = (low + high) / 2.;
+        let inverse = 1. - t;
+        let curve = 3. * inverse * inverse * t * 0.37
+            + 3. * inverse * t * t * 0.22 + t * t * t;
+        if curve < x { low = t; } else { high = t; }
+    }
+    let t = (low + high) / 2.;
+    t * t * (3. - 2. * t)
+}
+
+pub(crate) fn theme() -> (u32, u32) {
+    let path = std::env::var_os("XDG_CONFIG_HOME").map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".config")));
+    let mut background = 0x221d1a;
+    let mut foreground = 0xf5efe8;
+    if let Some(contents) = path.and_then(|path| std::fs::read_to_string(path.join("ghostty/themes/noctalia")).ok()) {
+        for line in contents.lines() {
+            if let Some((key, value)) = line.split_once('=') {
+                if let Ok(color) = u32::from_str_radix(value.trim().trim_start_matches('#'), 16) {
+                    if color <= 0xffffff {
+                        match key.trim() {
+                            "background" => background = color,
+                            "foreground" => foreground = color,
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+    (background, foreground)
+}
+
+impl Card {
+    fn close(&mut self, code: i32, cx: &mut Context<Self>) {
+        if self.closing.is_some() { return; }
+        self.result.store(code, Ordering::Relaxed);
+        self.closing = Some(Instant::now());
+        cx.notify();
+        cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(Duration::from_millis(180)).await;
+            let _ = cx.update(|cx| cx.quit());
+        }).detach();
+    }
+
+    fn values(&self, delay: f32, low: f32, peak: f32, end: f32) -> f32 {
+        let elapsed = self.start.elapsed().as_secs_f32() + delay;
+        let (phase, rise, hold) = if self.settled {
+            ((elapsed / 1.4).clamp(0., 1.), 0.45, 0.45)
+        } else {
+            ((elapsed / self.cycle).rem_euclid(1.), 0.33, 0.42)
+        };
+        if phase < rise {
+            low + (peak - low) * smooth(phase / rise)
+        } else if phase < hold {
+            peak
+        } else {
+            peak + (end - peak) * smooth((phase - hold) / (1. - hold))
+        }
+    }
+
+    fn body_layout(&self, window: &Window) -> TextBlock {
+        TextBlock::new(window, &self.body, 13.5, 20., 3,
+            rgb(self.background).blend(rgb(self.foreground).opacity(0.88)))
+    }
+
+    fn reason_layout(&self, window: &Window) -> TextBlock {
+        TextBlock::new(window, &self.reason, 12., 18., 3,
+            rgb(self.background).blend(rgb(self.foreground).opacity(0.68)))
+    }
+
+    fn chart_height(&self) -> f32 {
+        self.reason.lines().filter(|line| line.chars().any(|c| "▁▂▃▄▅▆▇█".contains(c))).count() as f32 * 38.
+    }
+
+    fn reason_progress(&self) -> f32 {
+        let target = if self.reason_open { 1. } else { 0. };
+        self.reason_from + (target - self.reason_from) * smooth(self.reason_since.elapsed().as_secs_f32() / 0.22)
+    }
+
+    fn height(&self, body: &TextBlock, reason: &TextBlock) -> f32 {
+        let body = body.viewport_height();
+        let body = if body > 0. { body + 6. } else { 0. };
+        let reason = (21. + reason.viewport_height() + self.chart_height()) * self.reason_progress();
+        let actions = if self.actions.is_empty() {
+            0.
+        } else {
+            6. + self.actions.len().div_ceil(2) as f32 * 24.
+        };
+        16. + 2. + 2. * PADDING_Y + 22. + body + 7. + 20. + reason + actions
+    }
+}
+
+impl Render for Card {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let body = self.body_layout(window);
+        let reason = self.reason_layout(window);
+        let body_scrollable = body.height > body.visible_height;
+        let height = self.height(&body, &reason);
+        // The initial layer-shell configure can supersede the resize requested during window creation.
+        if (f32::from(window.viewport_size().height) - height).abs() > 1. {
+            window.on_next_frame(move |window, _| window.resize(Size::new(px(WIDTH + 16.), px(height))));
+        }
+        let accent = rgb(self.accent);
+        let (rim, halo, shift) = if self.settled {
+            (self.values(0., 0.45, 1., 0.62),
+             self.values(0., 0.12, 0.24, 0.18),
+             self.values(0., -4., 4., 0.))
+        } else {
+            (self.values(0., 0.30, 1., 0.30),
+             self.values(0.35, 0.10, 0.24, 0.10),
+             self.values(0.35, -6., 6., -6.))
+        };
+        let entrance = smooth(self.start.elapsed().as_secs_f32() / 0.24);
+        let opacity = self.closing.map_or(entrance, |start| 1. - smooth(start.elapsed().as_secs_f32() / 0.18));
+        let foreground = rgb(self.foreground);
+        let muted = rgb(self.background).blend(foreground.opacity(0.68));
+        if !self.settled || self.start.elapsed() < Duration::from_millis(1400) || self.closing.is_some()
+            || self.reason_since.elapsed() < Duration::from_millis(220) {
+            window.request_animation_frame();
+        }
+        let mut buttons = div().flex().flex_wrap().gap(px(5.));
+        for (index, label) in self.actions.iter().enumerate() {
+            buttons = buttons.child(
+                div().id(("action", index))
+                    .w(px((CONTENT_WIDTH - 5.) / 2.))
+                    .h(px(19.)).flex().items_center()
+                    .text_size(px(12.)).text_color(muted)
+                    .cursor_pointer().text_ellipsis().child(label.clone())
+                    .hover(|style| style.text_color(foreground))
+                    .on_click(cx.listener(move |card, _, _, cx| {
+                        card.close(10 + index as i32, cx);
+                    })),
+            );
+        }
+
+        let base = rgb(self.background);
+        let border_base = base.blend(foreground.opacity(0.15));
+        div().size_full().p(px(8.)).opacity(opacity).child(
+            // The one-pixel gradient surround forms the illuminated rim.
+            div().size_full().rounded(px(18.)).p(px(1.))
+                .bg(linear_gradient(
+                    90.,
+                    linear_color_stop(border_base.blend(accent.opacity(rim * 0.95)), 0.),
+                    linear_color_stop(border_base.blend(accent.opacity(rim * 0.18)), 1.),
+                ))
+                .shadow(vec![
+                    BoxShadow::new(px(0.), px(4.), rgba(0x100c0a66).into()).blur_radius(px(8.)),
+                    BoxShadow::new(px(0.), px(0.), accent.opacity(rim * 0.12).into()).blur_radius(px(7.)),
+                ])
+                .child(
+                    div().size_full().rounded(px(17.)).overflow_hidden()
+                        .bg(linear_gradient(
+                            90.,
+                            linear_color_stop(base.blend(accent.opacity(halo * 0.8)), 0.),
+                            linear_color_stop(base, 0.90 + shift / WIDTH),
+                        ))
+                        .font_family(FONT).text_color(foreground)
+                        .px(px(PADDING_X)).py(px(PADDING_Y)).flex().flex_col()
+                        .child(
+                            div().h(px(22.)).flex_none().flex().items_center().gap(px(10.))
+                                .child(div().w(px(2.)).h(px(14.)).rounded_full()
+                                    .flex_none().bg(accent.opacity(0.88)))
+                                .child(div().flex_1().min_w_0().text_size(px(15.))
+                                    .font_weight(FontWeight::BOLD).text_color(foreground)
+                                    .text_ellipsis().child(self.title.clone()))
+                                .child(div().flex_none().text_size(px(12.))
+                                    .text_color(foreground.opacity(0.62))
+                                    .child(self.time.clone())),
+                        )
+                        .when(!self.body.is_empty(), |element| element.child(
+                            div().id("body").mt(px(6.)).h(px(body.viewport_height())).flex_none()
+                                .overflow_y_scroll().overflow_x_hidden()
+                                .child(body.element()),
+                        ))
+                        .when(!self.actions.is_empty(), |element| element.child(
+                            buttons.mt(px(6.)).flex_none(),
+                        ))
+                        .child(
+                            div().mt(px(7.)).h(px(20.)).flex_none().flex().items_center().justify_between()
+                                .text_size(px(12.)).text_color(muted)
+                                .child(div().id("why").cursor_pointer()
+                                    .child(if self.reason_open { "收起原因" } else { "为什么提醒" })
+                                    .hover(|style| style.text_color(foreground))
+                                    .on_click(cx.listener(|card, _, window, cx| {
+                                        card.reason_from = card.reason_progress();
+                                        card.reason_open = !card.reason_open;
+                                        card.reason_since = Instant::now();
+                                        window.request_animation_frame();
+                                        cx.notify();
+                                    })))
+                                .when(body_scrollable, |element| element.child(div().text_size(px(11.)).child("滚动阅读")))
+                                .child(div().id("dismiss").cursor_pointer().child("知道了")
+                                    .hover(|style| style.text_color(foreground))
+                                    .on_click(cx.listener(move |card, _, _, cx| {
+                                        card.close(2, cx);
+                                    }))),
+                        )
+                        .when(self.reason_progress() > 0.001, |element| element.child(
+                            div().mt(px(10. * self.reason_progress())).pt(px(10. * self.reason_progress())).opacity(self.reason_progress()).border_t_1()
+                                .border_color(rgb(0xfff0e0).opacity(0.09))
+                                .child(div().id("reason").h(px(reason.viewport_height())).flex_none()
+                                    .overflow_y_scroll().overflow_x_hidden()
+                                    .child(reason.element()))
+                                .child(chart(&self.reason, accent)),
+                        )),
+                ),
+        )
+    }
+}
+
+pub fn popup(mood: &str, title: &str, body: &str, source: &str, timeout: u64, actions: Vec<String>) -> i32 {
+    let reason = format!("来自 {} 的系统通知。", if source.is_empty() { "未知应用" } else { source });
+    show_card(mood, title, body, &reason, timeout, actions)
+}
+
+pub fn show_card(mood: &str, title: &str, body: &str, reason: &str, timeout: u64, actions: Vec<String>) -> i32 {
+    if std::env::var_os("ANIMA_SOUND_DIR").is_some() && std::env::var_os("ANIMA_MUTE").is_none() {
+        let sound = match mood { "joy" => "complete.oga", "alert" | "urgent" => "dialog-warning.oga", "care" => "message.oga", _ => "" };
+        if !sound.is_empty() {
+            let path = std::path::PathBuf::from(std::env::var_os("ANIMA_SOUND_DIR").unwrap()).join(sound);
+            // PipeWire pw-play expects PCM; use the desktop sound player through canberra.
+            let _ = std::process::Command::new("canberra-gtk-play").args(["--file"]).arg(path).spawn();
+        }
+    }
+    let (accent, cycle, settled) = match mood {
+        "alert" => (0xd96b52, 5.6, false),
+        "joy" => (0xeab875, 1.4, true),
+        "care" => (0xe8a46e, 4.8, false),
+        "night" => (0xa69acb, 7.0, false),
+        "urgent" => (0xef806c, 2.8, false),
+        _ => (0x7fa38d, 6., false),
+    };
+    let result = Arc::new(AtomicI32::new(0));
+    let (background, foreground) = theme();
+    let card = Card {
+        title: title.into(), body: body.into(), reason: reason.into(),
+        time: chrono::Local::now().format("%H:%M").to_string(), reason_open: false, accent, cycle,
+        settled, actions, result: result.clone(), start: Instant::now(),
+        closing: None, reason_since: Instant::now(), reason_from: 0., background, foreground,
+    };
+    let status = result.clone();
+    gpui_platform::application().run(move |cx: &mut App| {
+        let window = cx.open_window(
+            WindowOptions {
+                titlebar: None,
+                window_bounds: Some(WindowBounds::Windowed(Bounds {
+                    origin: point(px(0.), px(0.)),
+                    size: Size::new(px(WIDTH + 16.), px(260.)),
+                })),
+                app_id: Some("anima".into()),
+                window_background: WindowBackgroundAppearance::Transparent,
+                kind: WindowKind::LayerShell(LayerShellOptions {
+                    namespace: "anima-notification".into(),
+                    layer: Layer::Top,
+                    anchor: Anchor::TOP | Anchor::RIGHT,
+                    margin: Some((px(22.), px(18.), px(0.), px(0.))),
+                    keyboard_interactivity: KeyboardInteractivity::None,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            |window, cx| {
+                let height = card.height(&card.body_layout(window), &card.reason_layout(window));
+                window.resize(Size::new(px(WIDTH + 16.), px(height)));
+                cx.new(|_| card)
+            },
+        );
+        let window = match window {
+            Ok(window) => window,
+            Err(error) => {
+            eprintln!("Anima: {error}");
+            status.store(4, Ordering::Relaxed);
+            cx.quit();
+            return;
+            }
+        };
+        if timeout > 0 {
+            cx.spawn(async move |cx| {
+                cx.background_executor().timer(Duration::from_millis(timeout)).await;
+                let _ = cx.update(|cx| window.update(cx, |card, _, cx| card.close(0, cx)));
+            }).detach();
+        }
+    });
+    result.load(Ordering::Relaxed)
+}
+
+pub fn show(mood: &str, title: &str, body: &str, source: &str) {
+    show_card(mood, title, body, source, 18000, Vec::new());
+}
