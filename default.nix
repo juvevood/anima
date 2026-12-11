@@ -5,6 +5,7 @@ in {
   xdg.desktopEntries.anima = {
     name = "Anima";
     exec = "${anima}/bin/anima companion-ui";
+    icon = "${./assets/anima.svg}";
     terminal = false;
     categories = ["Utility"];
   };
