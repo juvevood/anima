@@ -301,11 +301,11 @@ impl Render for Card {
                                 .child(div().id("why").cursor_pointer()
                                     .child(if self.reason_open { "收起原因" } else { "为什么提醒" })
                                     .hover(|style| style.text_color(foreground))
-                                    .on_click(cx.listener(|card, _, window, cx| {
+                                    .on_click(cx.listener(|card, _, _, cx| {
                                         card.reason_from = card.reason_progress();
                                         card.reason_open = !card.reason_open;
                                         card.reason_since = Instant::now();
-                                        window.request_animation_frame();
+                                        // Rendering schedules the animation frames after this state change.
                                         cx.notify();
                                     })))
                                 .when(body_scrollable, |element| element.child(div().text_size(px(11.)).child("滚动阅读")))
