@@ -11,7 +11,7 @@ use std::{
 const WIDTH: f32 = 320.;
 const PADDING_X: f32 = 10.;
 const PADDING_Y: f32 = 7.;
-const RIM_WIDTH: f32 = 2.;
+const RIM_WIDTH: f32 = 1.;
 const HEADER_HEIGHT: f32 = 20.;
 const BODY_GAP: f32 = 4.;
 const FOOTER_GAP: f32 = 4.;
@@ -268,7 +268,7 @@ impl Render for Card {
                     BoxShadow::new(px(0.), px(0.), accent.opacity(rim * 0.55).into()).blur_radius(px(5. + rim * 3.)),
                 ])
                 .child(
-                    div().size_full().rounded(px(12.)).overflow_hidden()
+                    div().size_full().rounded(px(14. - RIM_WIDTH)).overflow_hidden()
                         .bg(linear_gradient(
                             90.,
                             linear_color_stop(base.blend(accent.opacity(halo * 0.7)), 0.),

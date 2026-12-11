@@ -217,7 +217,7 @@ Coverage is 100% (8 implemented, zero partial, 8 total).
 | Typography | Noto Sans CJK SC, 14px bold titles, 13px body, 12px supporting text |
 | Title | 2px emotion-colored vertical accent on the left, actual time on the right |
 | Layout | 10px horizontal and 7px vertical padding, up to two lines of body preview with scrolling, up to three lines of reason preview |
-| Edges | 14px corner radius, 2px illuminated rim and stronger breathing glow |
+| Edges | 14px corner radius, 1px illuminated rim and stronger breathing glow |
 | Animation | 240ms fade-in, 180ms fade-out, 220ms reason fade-in |
 | Theme | Read ~/.config/ghostty/themes/noctalia or the equivalent XDG_CONFIG_HOME path |
 | Sounds | Distinct desktop sounds for success, care and alerts |

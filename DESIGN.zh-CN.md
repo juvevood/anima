@@ -223,7 +223,7 @@ Zed 的全局任务包含 Anima Cargo build、Cargo test 和 npm test。任务�
 | 排版 | Noto Sans CJK SC，14px 粗体标题，13px 正文，12px 辅助信息 |
 | 标题 | 左侧 2px 情绪色竖条，右侧实际时间 |
 | 布局 | 水平内边距 10px、垂直 7px，正文最多预览两行，超出可滚动，原因最多预览三行 |
-| 边缘 | 14px 圆角、2px 发光边缘与更明显的呼吸光晕 |
+| 边缘 | 14px 圆角、1px 发光边缘与更明显的呼吸光晕 |
 | 动画 | 240ms 淡入、180ms 淡出、220ms 原因淡入 |
 | 主题 | 读取 ~/.config/ghostty/themes/noctalia 或 XDG_CONFIG_HOME 对应路径 |
 | 提示音 | 成功、关怀和告警使用不同桌面音效 |

@@ -17,7 +17,7 @@ pub fn mood() -> (&'static str, u32) {
     }
 }
 
-use gpui::{ElementInputHandler, EntityInputHandler, Pixels, UTF16Selection, Point, canvas};
+use gpui::{CursorStyle, ElementInputHandler, EntityInputHandler, MouseButton, Pixels, Point, TextAlign, TextRun, UTF16Selection, canvas, fill, font};
 use std::ops::Range;
 
 struct Chat {
@@ -59,7 +59,7 @@ impl Chat {
 }
 
 impl Render for Chat {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let input_entity = cx.entity();
         let input_focus = self.focus.clone();
         let (background, foreground) = crate::notification::theme();
@@ -68,6 +68,22 @@ impl Render for Chat {
         let (emotion, hue) = mood();
         let accent = rgb(hue);
         let muted = base.blend(text.opacity(0.65));
+        let focused = self.focus.is_focused(window) && window.is_window_active();
+        let placeholder = self.input.is_empty() && !focused;
+        let display = if placeholder { "想和我说些什么？".to_owned() } else { self.input.clone() };
+        let line_height = px(24.);
+        let input_width = (window.viewport_size().width - px(66.)).max(px(1.));
+        let run = TextRun {
+            len: display.len(),
+            font: font("Noto Sans CJK SC"),
+            color: if placeholder { muted.into() } else { text.into() },
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let lines = window.text_system().shape_text(display.into(), px(15.), &[run], Some(input_width), None).unwrap_or_default();
+        let input_height = lines.iter().map(|line| line.size(line_height).height).sum::<Pixels>().max(line_height);
+        let selection = self.selection.clone();
         let mut messages = div().id("conversation").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap_4();
         for message in &self.messages {
             let user = message["role"] == "user";
@@ -77,9 +93,8 @@ impl Render for Chat {
                     .child(message["content"].as_str().unwrap_or("").to_owned())));
         }
         div().size_full().bg(base).text_color(text).font_family("Noto Sans CJK SC").p_5().flex().flex_col().gap_4()
-            .track_focus(&self.focus)
             .on_key_down(cx.listener(|chat, event: &KeyDownEvent, window, cx| {
-                if chat.busy { return; }
+                if chat.busy || !chat.focus.is_focused(window) { return; }
                 match event.keystroke.key.as_str() {
                     "enter" if chat.marked.is_none() => chat.send(cx),
                     "backspace" => {
@@ -112,9 +127,30 @@ impl Render for Chat {
                     .child(div().text_size(px(12.)).text_color(accent).child(emotion))))
             .child(messages)
             .when(!self.error.is_empty(), |element| element.child(div().text_color(rgb(0xe8a46e)).text_sm().child(self.error.clone())))
-            .child(div().rounded_lg().p_3().border_1().border_color(accent.opacity(0.3)).min_h(px(70.))
-                .child(if self.input.is_empty() { "想和我说些什么？".into() } else { self.input.clone() })
-                .child(canvas(|_,_,_| (), move |bounds,_,window,cx| { window.handle_input(&input_focus, ElementInputHandler::new(bounds,input_entity),cx); }).w_full().h(px(1.))))
+            .child(div().id("chat-input").rounded_lg().p_3().border_1()
+                .border_color(accent.opacity(if focused { 0.75 } else { 0.3 }))
+                .min_h(px(70.)).track_focus(&self.focus).tab_index(0).cursor(CursorStyle::IBeam)
+                .on_mouse_down(MouseButton::Left, cx.listener(|chat, _, window, cx| {
+                    chat.focus.focus(window, cx);
+                    cx.notify();
+                }))
+                .child(canvas(|_, _, _| (), move |bounds, _, window, cx| {
+                    window.handle_input(&input_focus, ElementInputHandler::new(bounds, input_entity), cx);
+                    let mut origin = bounds.origin;
+                    let mut offset = 0;
+                    for line in &lines {
+                        if let Err(error) = line.paint(origin, line_height, TextAlign::Left, None, window, cx) {
+                            eprintln!("Anima: input rendering failed: {error}");
+                        }
+                        if focused && selection.is_empty() && selection.start >= offset && selection.start <= offset + line.len() {
+                            if let Some(position) = line.position_for_index(selection.start - offset, line_height) {
+                                window.paint_quad(fill(Bounds::new(origin + position + point(px(0.), px(3.)), Size::new(px(1.5), px(18.))), accent));
+                            }
+                        }
+                        offset += line.len() + 1;
+                        origin.y += line.size(line_height).height;
+                    }
+                }).w_full().h(input_height)))
             .child(div().flex().justify_between().items_center()
                 .child(div().text_sm().text_color(muted).child("Enter 发送"))
                 .child(div().id("send").cursor_pointer().px_4().py_2().rounded_md().bg(accent.opacity(0.22))
@@ -131,7 +167,12 @@ pub fn open() {
         }, |window, cx| {
             let focus = cx.focus_handle();
             focus.focus(window, cx);
-            cx.new(|_| Chat { focus, input: String::new(), selection: 0..0, marked: None, messages: crate::cognition::history(), busy: false, error: String::new() })
+            cx.new(|cx| {
+                cx.on_focus(&focus, window, |_, _, cx| cx.notify()).detach();
+                cx.on_blur(&focus, window, |_, _, cx| cx.notify()).detach();
+                cx.observe_window_activation(window, |_, _, cx| cx.notify()).detach();
+                Chat { focus, input: String::new(), selection: 0..0, marked: None, messages: crate::cognition::history(), busy: false, error: String::new() }
+            })
         }) {
             eprintln!("Anima: {error}");
             cx.quit();
