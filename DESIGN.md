@@ -213,23 +213,23 @@ Coverage is 100% (8 implemented, zero partial, 8 total).
 
 | Property | Design |
 | --- | --- |
-| Width | 380 logical pixels, with 8 pixels of shadow space on either side |
-| Typography | Noto Sans CJK SC, 15px bold titles, 13.5px body, 12px supporting text |
+| Width | 320 logical pixels, with 8 pixels of shadow space on either side |
+| Typography | Noto Sans CJK SC, 14px bold titles, 13px body, 12px supporting text |
 | Title | 2px emotion-colored vertical accent on the left, actual time on the right |
-| Layout | 14px horizontal and 10px vertical padding, up to three lines of body preview with scrolling, up to three lines of reason preview |
-| Edges | 18px corner radius, horizontal gradient and slow breathing glow |
+| Layout | 10px horizontal and 7px vertical padding, up to two lines of body preview with scrolling, up to three lines of reason preview |
+| Edges | 14px corner radius, 2px illuminated rim and stronger breathing glow |
 | Animation | 240ms fade-in, 180ms fade-out, 220ms reason fade-in |
 | Theme | Read ~/.config/ghostty/themes/noctalia or the equivalent XDG_CONFIG_HOME path |
 | Sounds | Distinct desktop sounds for success, care and alerts |
 
 | Emotion | Color | Animation |
 | --- | --- | --- |
-| Calm | #7FA38D | 6-second breathing |
-| Care | #E8A46E | 4.8-second breathing |
-| Alert | #D96B52 | 5.6-second breathing |
+| Calm | #7FA38D | 4.2-second breathing |
+| Care | #E8A46E | 3.6-second breathing |
+| Alert | #D96B52 | 3.8-second breathing |
 | Achievement | #EAB875 | 1.4-second settling animation |
-| Night | #A69ACB | 7-second breathing |
-| Urgent | #EF806C | 2.8-second breathing |
+| Night | #A69ACB | 5-second breathing |
+| Urgent | #EF806C | 2.4-second breathing |
 
 Notifications use glowing borders and the chat window displays a textual emotional state. Emotional events are stored locally and return to calm after 30 minutes.
 

@@ -8,10 +8,17 @@ use std::{
     time::{Duration, Instant},
 };
 
-const WIDTH: f32 = 380.;
-const PADDING_X: f32 = 14.;
-const PADDING_Y: f32 = 10.;
-const CONTENT_WIDTH: f32 = WIDTH - 2. - 2. * PADDING_X;
+const WIDTH: f32 = 320.;
+const PADDING_X: f32 = 10.;
+const PADDING_Y: f32 = 7.;
+const RIM_WIDTH: f32 = 2.;
+const HEADER_HEIGHT: f32 = 20.;
+const BODY_GAP: f32 = 4.;
+const FOOTER_GAP: f32 = 4.;
+const FOOTER_HEIGHT: f32 = 18.;
+const ACTION_GAP: f32 = 4.;
+const ACTION_HEIGHT: f32 = 18.;
+const CONTENT_WIDTH: f32 = WIDTH - 2. * RIM_WIDTH - 2. * PADDING_X;
 const FONT: &str = "Noto Sans CJK SC";
 
 // Measure and paint the same shaped lines. Separate text elements can wrap
@@ -172,12 +179,12 @@ impl Card {
     }
 
     fn body_layout(&self, window: &Window) -> TextBlock {
-        TextBlock::new(window, &self.body, 13.5, 20., 3,
+        TextBlock::new(window, &self.body, 13., 18., 2,
             rgb(self.background).blend(rgb(self.foreground).opacity(0.88)))
     }
 
     fn reason_layout(&self, window: &Window) -> TextBlock {
-        TextBlock::new(window, &self.reason, 12., 18., 3,
+        TextBlock::new(window, &self.reason, 12., 17., 3,
             rgb(self.background).blend(rgb(self.foreground).opacity(0.68)))
     }
 
@@ -192,14 +199,14 @@ impl Card {
 
     fn height(&self, body: &TextBlock, reason: &TextBlock) -> f32 {
         let body = body.viewport_height();
-        let body = if body > 0. { body + 6. } else { 0. };
+        let body = if body > 0. { body + BODY_GAP } else { 0. };
         let reason = (21. + reason.viewport_height() + self.chart_height()) * self.reason_progress();
         let actions = if self.actions.is_empty() {
             0.
         } else {
-            6. + self.actions.len().div_ceil(2) as f32 * 24.
+            self.actions.len().div_ceil(2) as f32 * (ACTION_HEIGHT + ACTION_GAP)
         };
-        16. + 2. + 2. * PADDING_Y + 22. + body + 7. + 20. + reason + actions
+        16. + 2. * RIM_WIDTH + 2. * PADDING_Y + HEADER_HEIGHT + body + FOOTER_GAP + FOOTER_HEIGHT + reason + actions
     }
 }
 
@@ -215,12 +222,12 @@ impl Render for Card {
         }
         let accent = rgb(self.accent);
         let (rim, halo, shift) = if self.settled {
-            (self.values(0., 0.45, 1., 0.62),
-             self.values(0., 0.12, 0.24, 0.18),
+            (self.values(0., 0.35, 1., 0.62),
+             self.values(0., 0.06, 0.48, 0.18),
              self.values(0., -4., 4., 0.))
         } else {
-            (self.values(0., 0.30, 1., 0.30),
-             self.values(0.35, 0.10, 0.24, 0.10),
+            (self.values(0., 0.12, 1., 0.12),
+             self.values(0.20, 0.04, 0.48, 0.04),
              self.values(0.35, -6., 6., -6.))
         };
         let entrance = smooth(self.start.elapsed().as_secs_f32() / 0.24);
@@ -231,12 +238,12 @@ impl Render for Card {
             || self.reason_since.elapsed() < Duration::from_millis(220) {
             window.request_animation_frame();
         }
-        let mut buttons = div().flex().flex_wrap().gap(px(5.));
+        let mut buttons = div().flex().flex_wrap().gap(px(ACTION_GAP));
         for (index, label) in self.actions.iter().enumerate() {
             buttons = buttons.child(
                 div().id(("action", index))
-                    .w(px((CONTENT_WIDTH - 5.) / 2.))
-                    .h(px(19.)).flex().items_center()
+                    .w(px((CONTENT_WIDTH - ACTION_GAP) / 2.))
+                    .h(px(ACTION_HEIGHT)).flex().items_center()
                     .text_size(px(12.)).text_color(muted)
                     .cursor_pointer().text_ellipsis().child(label.clone())
                     .hover(|style| style.text_color(foreground))
@@ -249,31 +256,31 @@ impl Render for Card {
         let base = rgb(self.background);
         let border_base = base.blend(foreground.opacity(0.15));
         div().size_full().p(px(8.)).opacity(opacity).child(
-            // The one-pixel gradient surround forms the illuminated rim.
-            div().size_full().rounded(px(18.)).p(px(1.))
+            // The gradient surround forms the illuminated breathing rim.
+            div().size_full().rounded(px(14.)).p(px(RIM_WIDTH))
                 .bg(linear_gradient(
                     90.,
-                    linear_color_stop(border_base.blend(accent.opacity(rim * 0.95)), 0.),
-                    linear_color_stop(border_base.blend(accent.opacity(rim * 0.18)), 1.),
+                    linear_color_stop(border_base.blend(accent.opacity(rim)), 0.),
+                    linear_color_stop(border_base.blend(accent.opacity(rim * 0.65)), 1.),
                 ))
                 .shadow(vec![
                     BoxShadow::new(px(0.), px(4.), rgba(0x100c0a66).into()).blur_radius(px(8.)),
-                    BoxShadow::new(px(0.), px(0.), accent.opacity(rim * 0.12).into()).blur_radius(px(7.)),
+                    BoxShadow::new(px(0.), px(0.), accent.opacity(rim * 0.55).into()).blur_radius(px(5. + rim * 3.)),
                 ])
                 .child(
-                    div().size_full().rounded(px(17.)).overflow_hidden()
+                    div().size_full().rounded(px(12.)).overflow_hidden()
                         .bg(linear_gradient(
                             90.,
-                            linear_color_stop(base.blend(accent.opacity(halo * 0.8)), 0.),
+                            linear_color_stop(base.blend(accent.opacity(halo * 0.7)), 0.),
                             linear_color_stop(base, 0.90 + shift / WIDTH),
                         ))
                         .font_family(FONT).text_color(foreground)
                         .px(px(PADDING_X)).py(px(PADDING_Y)).flex().flex_col()
                         .child(
-                            div().h(px(22.)).flex_none().flex().items_center().gap(px(10.))
+                            div().h(px(HEADER_HEIGHT)).flex_none().flex().items_center().gap(px(7.))
                                 .child(div().w(px(2.)).h(px(14.)).rounded_full()
-                                    .flex_none().bg(accent.opacity(0.88)))
-                                .child(div().flex_1().min_w_0().text_size(px(15.))
+                                    .flex_none().bg(accent.opacity(0.45 + rim * 0.55)))
+                                .child(div().flex_1().min_w_0().text_size(px(14.))
                                     .font_weight(FontWeight::BOLD).text_color(foreground)
                                     .text_ellipsis().child(self.title.clone()))
                                 .child(div().flex_none().text_size(px(12.))
@@ -281,15 +288,15 @@ impl Render for Card {
                                     .child(self.time.clone())),
                         )
                         .when(!self.body.is_empty(), |element| element.child(
-                            div().id("body").mt(px(6.)).h(px(body.viewport_height())).flex_none()
+                            div().id("body").mt(px(BODY_GAP)).h(px(body.viewport_height())).flex_none()
                                 .overflow_y_scroll().overflow_x_hidden()
                                 .child(body.element()),
                         ))
                         .when(!self.actions.is_empty(), |element| element.child(
-                            buttons.mt(px(6.)).flex_none(),
+                            buttons.mt(px(ACTION_GAP)).flex_none(),
                         ))
                         .child(
-                            div().mt(px(7.)).h(px(20.)).flex_none().flex().items_center().justify_between()
+                            div().mt(px(FOOTER_GAP)).h(px(FOOTER_HEIGHT)).flex_none().flex().items_center().justify_between()
                                 .text_size(px(12.)).text_color(muted)
                                 .child(div().id("why").cursor_pointer()
                                     .child(if self.reason_open { "收起原因" } else { "为什么提醒" })
@@ -336,12 +343,12 @@ pub fn show_card(mood: &str, title: &str, body: &str, reason: &str, timeout: u64
         }
     }
     let (accent, cycle, settled) = match mood {
-        "alert" => (0xd96b52, 5.6, false),
+        "alert" => (0xd96b52, 3.8, false),
         "joy" => (0xeab875, 1.4, true),
-        "care" => (0xe8a46e, 4.8, false),
-        "night" => (0xa69acb, 7.0, false),
-        "urgent" => (0xef806c, 2.8, false),
-        _ => (0x7fa38d, 6., false),
+        "care" => (0xe8a46e, 3.6, false),
+        "night" => (0xa69acb, 5.0, false),
+        "urgent" => (0xef806c, 2.4, false),
+        _ => (0x7fa38d, 4.2, false),
     };
     let result = Arc::new(AtomicI32::new(0));
     let (background, foreground) = theme();
@@ -358,7 +365,7 @@ pub fn show_card(mood: &str, title: &str, body: &str, reason: &str, timeout: u64
                 titlebar: None,
                 window_bounds: Some(WindowBounds::Windowed(Bounds {
                     origin: point(px(0.), px(0.)),
-                    size: Size::new(px(WIDTH + 16.), px(260.)),
+                    size: Size::new(px(WIDTH + 16.), px(150.)),
                 })),
                 app_id: Some("anima".into()),
                 window_background: WindowBackgroundAppearance::Transparent,
