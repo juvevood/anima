@@ -107,6 +107,11 @@ pub fn recall(query: &str) -> String {
 /// Aggregate recent local activity without exposing task names or log contents.
 pub fn recent_context() -> Value {
     let now = chrono::Local::now();
+    let window = crate::actions::current_window();
+    let current_app = window.as_ref().and_then(|value| {
+        ["app_id", "class", "initialClass", "class_name"].iter().find_map(|key| value.get(*key).and_then(Value::as_str))
+    });
+    let current_title = window.as_ref().and_then(|value| value.get("title").and_then(Value::as_str));
     let mut counts = std::collections::BTreeMap::<String, u64>::new();
     let mut focus = 0_u64;
     let mut timeline = Vec::new();
@@ -162,6 +167,8 @@ pub fn recent_context() -> Value {
     };
     json!({
         "window_minutes":120,
+        "current_app":current_app,
+        "current_title":current_title.map(|title| bounded(title, 160)),
         "interaction_mode":Profile::load().interaction_mode,
         "focus_minutes":focus/60,
         "event_counts":counts,

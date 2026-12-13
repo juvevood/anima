@@ -19,6 +19,16 @@ fn window_action(niri: &[&str], hypr: &[&str], umbriel: &[&str]) -> Result {
     match compositor() { "niri" => call("niri", niri), "hyprctl" => call("hyprctl", hypr), _ => call("umbriel", umbriel) }
 }
 
+/// Read the focused window from the active Wayland compositor.
+pub fn current_window() -> Option<Value> {
+    let raw = match compositor() {
+        "niri" => call("niri", &["msg", "-j", "focused-window"]).ok(),
+        "hyprctl" => call("hyprctl", &["-j", "activewindow"]).ok(),
+        _ => call("umbriel", &["focused-window"]).ok(),
+    }?;
+    serde_json::from_str(&raw).ok()
+}
+
 fn app_id(name: &str) -> &str {
     match name.to_lowercase().as_str() {
         "浏览器" | "chrome" => "google-chrome",
