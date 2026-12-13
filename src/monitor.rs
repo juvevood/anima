@@ -410,6 +410,7 @@ pub fn run() {
     let mut cpu_reported = false;
     let mut active_seconds = 0;
     let mut idle_seconds = 0;
+    let mut welcomed_from_idle = false;
     let mut preferred_focus = crate::cognition::focus_seconds(crate::memory::focus_preference());
     let mut focus_batch = 0_u64;
     let mut focus_target = preferred_focus;
@@ -465,8 +466,14 @@ pub fn run() {
                 }
             }
         }
+        let returning_from_idle = active && idle_seconds >= 600 && !welcomed_from_idle;
         if active {
             idle_seconds = 0;
+            if returning_from_idle {
+                welcomed_from_idle = true;
+                remember("presence", "returned-after-idle");
+                pending.push_back(notice("care", "回来啦", "刚才离开了一会儿。现在感觉怎么样？准备好后，我们接着来。", "Wayland 空闲检测显示你离开了至少 10 分钟后重新活动。", "return", vec!["回顾刚才", "先休息一下"]));
+            }
             if rest_until.is_none_or(|until| now >= until) {
                 active_seconds += interval;
                 focus_batch += interval;
@@ -476,11 +483,13 @@ pub fn run() {
                 }
             }
         } else if activity_state == activity::IDLE {
+            if idle_seconds == 0 { welcomed_from_idle = false; }
             idle_seconds += interval;
             if idle_seconds >= 300 { active_seconds = 0; }
         } else {
             idle_seconds = 0;
             active_seconds = 0;
+            welcomed_from_idle = false;
         }
         if active_seconds >= focus_target && active && crate::cognition::reminders_enabled() {
             pending.push_back(notice("care", "放慢一点", format!("已经陪你专注了约 {} 分钟。喝口水，活动一下肩膀吧。", active_seconds / 60),
@@ -562,6 +571,8 @@ pub fn run() {
                     }
                     ("night", 10) => pending.push_back(notice("joy", "今日回顾", review(), "本地任务记忆。", "review", vec![])),
                     ("greeting", 10) => pending.push_back(notice("joy", "昨日回顾", review_day(clock.date_naive().pred_opt().unwrap()), "本地任务记忆。", "review", vec![])),
+                    ("return", 10) => pending.push_back(notice("calm", "刚才进行到这里", review(), "根据本地任务记忆整理最近完成事项。", "review", vec![])),
+                    ("return", 11) => { rest_until = Some(now + Duration::from_secs(300)); active_seconds = 0; },
                     _ => {}
                 }
                 window = None;
