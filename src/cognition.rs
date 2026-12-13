@@ -107,6 +107,7 @@ pub fn recall(query: &str) -> String {
 /// Aggregate recent local activity without exposing task names or log contents.
 pub fn recent_context() -> Value {
     let now = chrono::Local::now();
+    let active_goals: Vec<_> = crate::memory::goals(false).into_iter().take(5).filter_map(|goal| goal["text"].as_str().map(str::to_owned)).collect();
     let window = crate::actions::current_window();
     let current_app = window.as_ref().and_then(|value| {
         ["app_id", "class", "initialClass", "class_name"].iter().find_map(|key| value.get(*key).and_then(Value::as_str))
@@ -169,6 +170,7 @@ pub fn recent_context() -> Value {
         "window_minutes":120,
         "current_app":current_app,
         "current_title":current_title.map(|title| bounded(title, 160)),
+        "active_goals":active_goals,
         "interaction_mode":Profile::load().interaction_mode,
         "focus_minutes":focus/60,
         "event_counts":counts,

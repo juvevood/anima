@@ -117,6 +117,35 @@ pub fn focus_preference() -> u64 {
     else { 4200 }
 }
 
+pub fn goals(include_done: bool) -> Vec<Value> {
+    list().unwrap_or_default().into_iter().rev().filter_map(|(_, entry)| {
+        (entry["kind"] == "goal" && (include_done || entry["status"].as_str() != Some("done"))).then_some(entry)
+    }).collect()
+}
+
+pub fn add_goal(text: &str) -> io::Result<()> {
+    let (path, _lock) = locked()?;
+    let mut file = OpenOptions::new().create(true).append(true).mode(0o600).open(path)?;
+    let record = json!({"time":Local::now().to_rfc3339(),"kind":"goal","status":"active","text":text.chars().take(500).collect::<String>()});
+    writeln!(file, "{record}")
+}
+
+pub fn complete_goal(query: &str) -> io::Result<()> {
+    let (path, _lock) = locked()?;
+    let mut lines = read(&path)?;
+    let (index, _, mut entry) = records(&lines).into_iter().find(|(_, _, entry)| {
+        entry["kind"] == "goal" && entry["status"] != "done" && entry["text"].as_str().is_some_and(|text| text.contains(query))
+    }).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "没有找到匹配的目标"))?;
+    entry["status"] = json!("done");
+    entry["completed_at"] = json!(Local::now().to_rfc3339());
+    lines[index] = entry.to_string();
+    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
+    let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temp)?;
+    for line in lines { writeln!(file, "{line}")?; }
+    file.sync_all()?;
+    fs::rename(temp, path)
+}
+
 /// Learn from explicit successful routine executions on distinct days.
 pub fn routine_suggestions() -> Vec<Value> {
     if !crate::cognition::learning_enabled() { return Vec::new(); }

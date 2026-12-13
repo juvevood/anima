@@ -60,6 +60,17 @@ fn main() -> ExitCode {
             if let Err(error) = memory::codex_notify(&args[1]) { eprintln!("{error}"); return ExitCode::FAILURE; }
         },
         Some("habits") => println!("{}", memory::habits()),
+        Some("goals") => {
+            for goal in memory::goals(args.get(1).is_some_and(|value| value == "--all")) {
+                println!("[{}] {}", goal["status"].as_str().unwrap_or("active"), goal["text"].as_str().unwrap_or(""));
+            }
+        },
+        Some("goal") if args.len() >= 3 && args[1] == "add" => {
+            if let Err(error) = memory::add_goal(&args[2..].join(" ")) { eprintln!("{error}"); return ExitCode::FAILURE; }
+        },
+        Some("goal") if args.len() >= 3 && args[1] == "done" => {
+            if let Err(error) = memory::complete_goal(&args[2..].join(" ")) { eprintln!("{error}"); return ExitCode::FAILURE; }
+        },
         Some("suggestions") => {
             let suggestions = memory::routine_suggestions();
             println!("{}", serde_json::to_string_pretty(&suggestions).unwrap_or_default());
