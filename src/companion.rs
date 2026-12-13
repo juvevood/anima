@@ -68,6 +68,11 @@ impl Render for Chat {
         let (emotion, hue) = mood();
         let accent = rgb(hue);
         let muted = base.blend(text.opacity(0.65));
+        let now = chrono::Local::now();
+        let context = crate::cognition::recent_context();
+        let focus_minutes = context["focus_minutes"].as_u64().unwrap_or(0);
+        let event_count = context["recent_events"].as_array().map_or(0, Vec::len);
+        let status = if self.busy { "正在想" } else if event_count > 0 { "刚刚陪你留意着" } else { "随时在这里" };
         let focused = self.focus.is_focused(window) && window.is_window_active();
         let placeholder = self.input.is_empty() && !focused;
         let display = if placeholder { "想和我说些什么？".to_owned() } else { self.input.clone() };
@@ -123,8 +128,26 @@ impl Render for Chat {
                 }
             }))
             .child(div().flex().items_center().gap_3()
-                .child(div().flex_1().flex().flex_col().child(div().font_weight(FontWeight::BOLD).text_size(px(20.)).child("Anima"))
-                    .child(div().text_size(px(12.)).text_color(accent).child(emotion))))
+                .child(div().w(px(10.)).h(px(10.)).rounded_full().bg(accent))
+                .child(div().flex_1().flex().flex_col().gap_1()
+                    .child(div().font_weight(FontWeight::BOLD).text_size(px(20.)).child("Anima"))
+                    .child(div().text_size(px(12.)).text_color(accent).child(format!("{emotion} · {status}"))))
+                .child(div().text_size(px(12.)).text_color(muted).child(now.format("%H:%M").to_string())))
+            .child(div().flex().gap_2()
+                .child(div().flex_1().rounded_md().bg(text.opacity(0.05)).p_2()
+                    .child(div().text_size(px(11.)).text_color(muted).child("最近两小时"))
+                    .child(div().text_size(px(14.)).child(if event_count == 0 { "还没有新的动静".to_owned() } else { format!("记录了 {event_count} 个变化") })))
+                .child(div().flex_1().rounded_md().bg(text.opacity(0.05)).p_2()
+                    .child(div().text_size(px(11.)).text_color(muted).child("专注时间"))
+                    .child(div().text_size(px(14.)).child(if focus_minutes == 0 { "准备好就开始".to_owned() } else { format!("已专注 {focus_minutes} 分钟") }))))
+            .when(self.messages.is_empty(), |element| element.child(
+                div().rounded_lg().border_1().border_color(accent.opacity(0.25)).bg(accent.opacity(0.06)).p_4()
+                    .child(div().text_size(px(16.)).child("我在。"))
+                    .child(div().mt_1().text_size(px(13.)).text_color(muted).line_height(px(21.)).child("可以告诉我现在在做什么，或者让我帮你整理一下今天的节奏。"))
+                    .child(div().mt_3().flex().gap_2()
+                        .child(div().rounded_md().bg(accent.opacity(0.16)).px_3().py_2().text_size(px(12.)).child("回顾今天"))
+                        .child(div().rounded_md().bg(text.opacity(0.06)).px_3().py_2().text_size(px(12.)).child("帮我安排休息")))
+            ))
             .child(messages)
             .when(!self.error.is_empty(), |element| element.child(div().text_color(rgb(0xe8a46e)).text_sm().child(self.error.clone())))
             .child(div().id("chat-input").rounded_lg().p_3().border_1()
