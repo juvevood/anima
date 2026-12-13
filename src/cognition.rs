@@ -106,6 +106,7 @@ pub fn recent_context() -> Value {
     let mut focus = 0_u64;
     let mut timeline = Vec::new();
     let mut last_task = None;
+    let mut last_done = None;
     let mut last_failure = None;
     let mut last_presence = None;
     let mut last_feedback = None;
@@ -118,6 +119,7 @@ pub fn recent_context() -> Value {
         match kind {
             "focus" => focus = focus.saturating_add(entry["text"].as_str().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0)),
             "task-started" => if last_task.is_none() { last_task = Some(text.to_owned()); },
+            "done" => if last_done.is_none() { last_done = Some(text.to_owned()); },
             "failed" => if last_failure.is_none() { last_failure = Some(text.to_owned()); },
             "presence" => if last_presence.is_none() { last_presence = Some(text.to_owned()); },
             "feedback" => if last_feedback.is_none() { last_feedback = Some(text.to_owned()); },
@@ -160,6 +162,7 @@ pub fn recent_context() -> Value {
         "recent_events":timeline,
         "phase":phase,
         "last_task":last_task,
+        "last_done":last_done,
         "last_failure":last_failure,
         "last_presence":last_presence,
         "last_feedback":last_feedback,

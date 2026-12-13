@@ -31,6 +31,28 @@ struct Chat {
 }
 
 impl Chat {
+    fn send_prompt(&mut self, prompt: &str, cx: &mut Context<Self>) {
+        if self.busy || self.marked.is_some() { return; }
+        self.input.clear();
+        self.selection = 0..0;
+        self.messages.push(json!({"role":"user","content":prompt}));
+        self.busy = true;
+        self.error.clear();
+        let message = prompt.to_owned();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let answer = cx.background_executor().spawn(async move { crate::cognition::chat(&message) }).await;
+            let _ = this.update(cx, |chat, cx| {
+                chat.busy = false;
+                match answer {
+                    Ok(answer) => chat.messages.push(json!({"role":"assistant","content":answer})),
+                    Err(error) => chat.error = error,
+                }
+                cx.notify();
+            });
+        }).detach();
+    }
+
     fn send(&mut self, cx: &mut Context<Self>) {
         if self.busy || self.marked.is_some() || self.input.trim().is_empty() { return; }
         let message = std::mem::take(&mut self.input);
@@ -152,8 +174,10 @@ impl Render for Chat {
                     .child(div().text_size(px(16.)).child("我在。"))
                     .child(div().mt_1().text_size(px(13.)).text_color(muted).line_height(px(21.)).child("可以告诉我现在在做什么，或者让我帮你整理一下今天的节奏。"))
                     .child(div().mt_3().flex().gap_2()
-                        .child(div().rounded_md().bg(accent.opacity(0.16)).px_3().py_2().text_size(px(12.)).child("回顾今天"))
-                        .child(div().rounded_md().bg(text.opacity(0.06)).px_3().py_2().text_size(px(12.)).child("帮我安排休息")))
+                        .child(div().id("review-today").cursor_pointer().rounded_md().bg(accent.opacity(0.16)).px_3().py_2().text_size(px(12.)).child("回顾今天")
+                            .on_click(cx.listener(|chat, _, _, cx| chat.send_prompt("回顾一下今天的工作和进展", cx))))
+                        .child(div().id("plan-rest").cursor_pointer().rounded_md().bg(text.opacity(0.06)).px_3().py_2().text_size(px(12.)).child("帮我安排休息")
+                            .on_click(cx.listener(|chat, _, _, cx| chat.send_prompt("帮我安排一个合适的休息", cx)))))
             ))
             .child(messages)
             .when(!self.error.is_empty(), |element| element.child(div().text_color(rgb(0xe8a46e)).text_sm().child(self.error.clone())))
