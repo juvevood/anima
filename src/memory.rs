@@ -146,6 +146,32 @@ pub fn complete_goal(query: &str) -> io::Result<()> {
     fs::rename(temp, path)
 }
 
+pub fn preferences() -> Vec<Value> {
+    list().unwrap_or_default().into_iter().rev().filter_map(|(_, entry)| {
+        (entry["kind"] == "preference").then_some(entry)
+    }).take(20).collect()
+}
+
+pub fn add_preference(text: &str) -> io::Result<()> {
+    append("preference", &text.chars().take(500).collect::<String>())
+}
+
+pub fn feedback_summary() -> Value {
+    let mut accepted = 0_u64;
+    let mut deferred = 0_u64;
+    let mut dismissed = 0_u64;
+    for (_, entry) in list().unwrap_or_default() {
+        if entry["kind"] != "feedback" { continue; }
+        match entry["text"].as_str().and_then(|text| text.rsplit(':').next()) {
+            Some("10") => accepted += 1,
+            Some("11") => deferred += 1,
+            Some("2") => dismissed += 1,
+            _ => {}
+        }
+    }
+    json!({"accepted":accepted,"deferred":deferred,"dismissed":dismissed})
+}
+
 /// Learn from explicit successful routine executions on distinct days.
 pub fn routine_suggestions() -> Vec<Value> {
     if !crate::cognition::learning_enabled() { return Vec::new(); }

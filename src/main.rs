@@ -65,6 +65,13 @@ fn main() -> ExitCode {
                 println!("[{}] {}", goal["status"].as_str().unwrap_or("active"), goal["text"].as_str().unwrap_or(""));
             }
         },
+        Some("preferences") => {
+            for preference in memory::preferences() { println!("{}", preference["text"].as_str().unwrap_or("")); }
+        },
+        Some("preference") if args.len() >= 3 && args[1] == "add" => {
+            if let Err(error) = memory::add_preference(&args[2..].join(" ")) { eprintln!("{error}"); return ExitCode::FAILURE; }
+        },
+        Some("feedback-summary") => println!("{}", memory::feedback_summary()),
         Some("goal") if args.len() >= 3 && args[1] == "add" => {
             if let Err(error) = memory::add_goal(&args[2..].join(" ")) { eprintln!("{error}"); return ExitCode::FAILURE; }
         },
