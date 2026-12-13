@@ -72,6 +72,13 @@ impl Render for Chat {
         let context = crate::cognition::recent_context();
         let focus_minutes = context["focus_minutes"].as_u64().unwrap_or(0);
         let event_count = context["recent_events"].as_array().map_or(0, Vec::len);
+        let phase = match context["phase"].as_str().unwrap_or("quiet") {
+            "focused" => "专注中",
+            "working" => "工作中",
+            "recovering" => "整理中",
+            "returned" => "刚回来",
+            _ => "安静陪伴",
+        };
         let status = if self.busy { "正在想" } else if event_count > 0 { "刚刚陪你留意着" } else { "随时在这里" };
         let focused = self.focus.is_focused(window) && window.is_window_active();
         let placeholder = self.input.is_empty() && !focused;
@@ -131,7 +138,7 @@ impl Render for Chat {
                 .child(div().w(px(10.)).h(px(10.)).rounded_full().bg(accent))
                 .child(div().flex_1().flex().flex_col().gap_1()
                     .child(div().font_weight(FontWeight::BOLD).text_size(px(20.)).child("Anima"))
-                    .child(div().text_size(px(12.)).text_color(accent).child(format!("{emotion} · {status}"))))
+                    .child(div().text_size(px(12.)).text_color(accent).child(format!("{emotion} · {phase} · {status}"))))
                 .child(div().text_size(px(12.)).text_color(muted).child(now.format("%H:%M").to_string())))
             .child(div().flex().gap_2()
                 .child(div().flex_1().rounded_md().bg(text.opacity(0.05)).p_2()

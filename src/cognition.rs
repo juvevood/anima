@@ -105,13 +105,22 @@ pub fn recent_context() -> Value {
     let mut counts = std::collections::BTreeMap::<String, u64>::new();
     let mut focus = 0_u64;
     let mut timeline = Vec::new();
+    let mut last_task = None;
+    let mut last_failure = None;
+    let mut last_presence = None;
+    let mut last_feedback = None;
     for entry in monitor::memories().iter().rev() {
         let Some(time) = entry["time"].as_str().and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()) else { continue; };
         let age = now.signed_duration_since(time).num_minutes();
         if !(0..=120).contains(&age) { continue; }
         let kind = entry["kind"].as_str().unwrap_or("");
+        let text = entry["text"].as_str().unwrap_or("");
         match kind {
             "focus" => focus = focus.saturating_add(entry["text"].as_str().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0)),
+            "task-started" => if last_task.is_none() { last_task = Some(text.to_owned()); },
+            "failed" => if last_failure.is_none() { last_failure = Some(text.to_owned()); },
+            "presence" => if last_presence.is_none() { last_presence = Some(text.to_owned()); },
+            "feedback" => if last_feedback.is_none() { last_feedback = Some(text.to_owned()); },
             "done" | "failed" | "task-started" | "feedback" | "system-event" => {
                 let category = if kind == "system-event" {
                     match entry["text"].as_str() {
@@ -126,7 +135,36 @@ pub fn recent_context() -> Value {
         }
     }
     timeline.reverse();
-    json!({"window_minutes":120,"focus_minutes":focus/60,"event_counts":counts,"recent_events":timeline})
+    let phase = if last_presence.as_deref() == Some("returned-after-idle") {
+        "returned"
+    } else if last_failure.is_some() && last_task.is_some() {
+        "recovering"
+    } else if last_task.is_some() && focus >= 900 {
+        "focused"
+    } else if last_task.is_some() {
+        "working"
+    } else {
+        "quiet"
+    };
+    let next_step = match phase {
+        "recovering" => "review the latest failed task before starting another one",
+        "returned" => "offer a brief recap or a short rest",
+        "focused" => "protect focus and suggest a break only when appropriate",
+        "working" => "stay available for task progress",
+        _ => "wait for meaningful activity",
+    };
+    json!({
+        "window_minutes":120,
+        "focus_minutes":focus/60,
+        "event_counts":counts,
+        "recent_events":timeline,
+        "phase":phase,
+        "last_task":last_task,
+        "last_failure":last_failure,
+        "last_presence":last_presence,
+        "last_feedback":last_feedback,
+        "next_step":next_step
+    })
 }
 
 pub fn chat(message: &str) -> Result<String, String> {

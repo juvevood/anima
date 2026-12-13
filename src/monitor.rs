@@ -40,8 +40,20 @@ fn review_day(date: chrono::NaiveDate) -> String {
     let tasks: Vec<_> = entries.iter().filter(|entry| entry["kind"] == "done"
         && entry["time"].as_str().is_some_and(|time| time.starts_with(&today)))
         .filter_map(|entry| entry["text"].as_str()).collect();
-    if tasks.is_empty() { "这一天还没有记录完成事项。".into() }
-    else { format!("记录了 {} 件完成事项：\n{}", tasks.len(), tasks.join("\n")) }
+    let failed: Vec<_> = entries.iter().filter(|entry| entry["kind"] == "failed"
+        && entry["time"].as_str().is_some_and(|time| time.starts_with(&today)))
+        .filter_map(|entry| entry["text"].as_str()).collect();
+    let focus: u64 = entries.iter().filter(|entry| entry["kind"] == "focus"
+        && entry["time"].as_str().is_some_and(|time| time.starts_with(&today)))
+        .filter_map(|entry| entry["text"].as_str().and_then(|text| text.parse::<u64>().ok())).sum();
+    if tasks.is_empty() && failed.is_empty() && focus == 0 {
+        "这一天还没有记录完成事项。".into()
+    } else {
+        let mut lines = vec![format!("今天陪你专注了约 {} 分钟。", focus / 60)];
+        if !tasks.is_empty() { lines.push(format!("完成了 {} 件事项：{}", tasks.len(), tasks.join("；"))); }
+        if !failed.is_empty() { lines.push(format!("遇到过 {} 次失败，之后可以从这些地方继续：{}", failed.len(), failed.join("；"))); }
+        lines.join("\n")
+    }
 }
 
 mod activity {
