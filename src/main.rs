@@ -1,4 +1,5 @@
 mod actions;
+mod affection;
 mod bus;
 mod cognition;
 mod companion;

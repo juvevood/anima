@@ -1,0 +1,66 @@
+"""Run with a built Anima binary. Uses isolated state and a fake model transport."""
+import datetime
+import json
+import http.server
+import threading
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+
+binary = str(Path(sys.argv[1]).resolve())
+with tempfile.TemporaryDirectory(prefix='anima-companion-test-') as directory:
+    root = Path(directory)
+    config = root / 'config/anima'
+    state = root / 'state/anima'
+    config.mkdir(parents=True)
+    state.mkdir(parents=True)
+    class Model(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            (root / 'request.json').write_bytes(self.rfile.read(int(self.headers['Content-Length'])))
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.end_headers()
+            self.wfile.write(json.dumps({'choices':[{'message':{'content':'我在，慢慢说。'}}]}).encode())
+        def log_message(self, *args):
+            pass
+    server = http.server.HTTPServer(('127.0.0.1', 0), Model)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    env = dict(os.environ, XDG_CONFIG_HOME=str(root / 'config'),
+               XDG_STATE_HOME=str(root / 'state'),
+               ANIMA_LLM_URL=f'http://127.0.0.1:{server.server_port}', ANIMA_LLM_MODEL='test',
+               ANIMA_LLM_WIRE_API='chat', NO_PROXY='127.0.0.1')
+    timestamp = datetime.datetime.now().astimezone().isoformat()
+    records = [dict(time=timestamp, kind=kind, text=text) for kind, text in
+               [('preference','PRIVATE_PREFERENCE'),('task-started','PRIVATE_TASK'),
+                ('failed','PRIVATE_FAILURE'),('done','PRIVATE_DONE')]]
+    (state / 'memory.jsonl').write_text('\n'.join(map(json.dumps, records))+'\n')
+    context = json.loads(subprocess.check_output([binary, 'context'], env=env))
+    assert context['event_counts']['done'] == 1
+    assert context['event_counts']['failed'] == 1
+    assert context['event_counts']['task-started'] == 1
+    assert len(context['recent_events']) == 3
+    for share in [False, True]:
+        (config / 'persona.json').write_text(json.dumps(dict(personality='lover',
+             share_memory=share, share_system_context=True)))
+        (state / 'conversation.json').unlink(missing_ok=True)
+        with (root / 'output').open('w') as output:
+            process = subprocess.Popen([binary,'chat','今天想安静地待一会儿'],env=env,
+                                       stdout=output,stderr=output)
+            try:
+                deadline = time.monotonic()+10
+                while not (state / 'conversation.json').exists():
+                    assert time.monotonic()<deadline, 'chat did not save reply: '+(root / 'output').read_text()
+                    time.sleep(.05)
+            finally:
+                process.terminate()
+                process.wait(timeout=5)
+        request = json.loads((root / 'request.json').read_text())
+        payload = json.dumps(request, ensure_ascii=False)
+        for secret in ['PRIVATE_PREFERENCE','PRIVATE_TASK','PRIVATE_FAILURE','PRIVATE_DONE']:
+            assert (secret in payload) == share, (share,secret)
+        history = json.loads((state / 'conversation.json').read_text())
+        assert history[-1]['content'] == '我在，慢慢说。'
+    print('PASS context aggregation, memory privacy gates, preferences, lover prompt, chat persistence')

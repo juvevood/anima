@@ -216,7 +216,7 @@ impl Notice {
     }
 
     fn discretionary(&self) -> bool {
-        matches!(self.kind, "greeting" | "anniversary" | "night" | "cpu" | "recovery")
+        matches!(self.kind, "greeting" | "anniversary" | "night" | "cpu" | "recovery" | "return" | "affection")
             && !self.urgent()
     }
 }
@@ -234,6 +234,7 @@ fn recent_dismissals() -> usize {
 
 fn notify(notice: &Notice) -> Option<Child> {
     remember("notice", notice.title);
+    remember("companion-contact", notice.kind);
     crate::actions::scheduled_automations(&Local::now(), Some(notice.kind));
     let mut body = notice.body.clone();
     if let Some(path) = crate::cognition::config_path("reminders.json") {
@@ -440,6 +441,10 @@ pub fn run() {
     let mut dismissals = recent_dismissals();
     let mut last_discretionary: Option<Instant> = None;
     let mut last_learning_refresh = Instant::now();
+    let mut last_contact = Instant::now();
+    let mut affection_snooze_until: Option<Instant> = None;
+    let mut affection_day = String::new();
+    let mut affection_count = 0;
 
     loop {
         system.refresh_cpu_usage();
@@ -448,11 +453,23 @@ pub fn run() {
         let clock = Local::now();
         let today = clock.format("%Y-%m-%d").to_string();
         let now = Instant::now();
+        if affection_day != today {
+            affection_day = today.clone();
+            affection_count = memories().iter().filter(|entry| entry["kind"] == "companion-contact"
+                && entry["text"] == "affection"
+                && entry["time"].as_str().is_some_and(|time| time.starts_with(&today))).count();
+        }
         if now.duration_since(last_learning_refresh) >= Duration::from_secs(300) {
             let updated = crate::cognition::focus_seconds(crate::memory::focus_preference());
             if focus_target == preferred_focus { focus_target = updated; }
             preferred_focus = updated;
             dismissals = recent_dismissals();
+            if let Some(time) = memories().iter().rev()
+                .filter(|entry| entry["kind"] == "companion-contact" && entry["text"] == "chat")
+                .find_map(|entry| entry["time"].as_str().and_then(|time| chrono::DateTime::parse_from_rfc3339(time).ok())) {
+                let age = clock.signed_duration_since(time).num_seconds();
+                if (0..300).contains(&age) { last_contact = now; }
+            }
             last_learning_refresh = now;
         }
         let interval = now.duration_since(last_sample).as_secs().min(10);
@@ -470,7 +487,7 @@ pub fn run() {
             remember("greeting", &today);
             let name = crate::cognition::greeting_name();
             let title = if clock.hour() < 12 { "早上好" } else { "欢迎回来" };
-            let body = format!("{name}，今天也一起加油吧。可用内存 {:.1} GiB。", system.available_memory() as f64 / 1073741824.);
+            let body = format!("{name}，见到你啦。今天按自己的节奏来，想聊什么都可以慢慢告诉我。 ");
             pending.push_back(notice("calm", title, body, "今天首次检测到桌面活动。", "greeting", vec!["回顾昨天"]));
             if let Some(first) = memories().iter().find_map(|e| e["time"].as_str().map(str::to_owned)) {
                 if first.get(5..10) == today.get(5..10) && first.get(..10) != Some(today.as_str()) {
@@ -516,6 +533,25 @@ pub fn run() {
         if rest_until.is_some_and(|until| now >= until) {
             rest_until = None;
             pending.push_back(notice("calm", "欢迎回来", "五分钟过去了，准备好了就继续吧。", "休息计时结束。", "rest", vec![]));
+        }
+
+        let (interval_seconds, daily_limit) = crate::cognition::affection_pacing();
+        if !pending.iter().any(|event| event.kind == "affection") {
+            let name = crate::cognition::greeting_name();
+            let moment = crate::affection::Moment {
+                active, companion_mode: crate::cognition::interaction_mode() == "companion",
+                quiet: crate::cognition::quiet_hours(clock.hour()) || !crate::cognition::reminders_enabled(),
+                resting: rest_until.is_some() || window.is_some()
+                    || affection_snooze_until.is_some_and(|until| now < until),
+                focused_seconds: active_seconds,
+                since_contact: now.saturating_duration_since(last_contact).as_secs(),
+                interval_seconds, sent_today: affection_count, daily_limit, dismissals,
+                hour: clock.hour(), name: &name,
+            };
+            if let Some(body) = crate::affection::invitation(&moment) {
+                pending.push_back(notice("care", "轻轻陪你一下", body,
+                    "你启用了主动陪伴。距上次关怀已达到配置间隔，本条不需要回复。", "affection", vec!["聊一会儿", "安静陪我"]));
+            }
         }
 
         let total = system.total_memory();
@@ -585,6 +621,8 @@ pub fn run() {
                     ("greeting", 10) => pending.push_back(notice("joy", "昨日回顾", review_day(clock.date_naive().pred_opt().unwrap()), "本地任务记忆。", "review", vec![])),
                     ("return", 10) => pending.push_back(notice("calm", "刚才进行到这里", review(), "根据本地任务记忆整理最近完成事项。", "review", vec![])),
                     ("return", 11) => { rest_until = Some(now + Duration::from_secs(300)); active_seconds = 0; },
+                    ("affection", 10) => { let _ = Command::new(std::env::current_exe().unwrap()).arg("companion-ui").spawn(); },
+                    ("affection", 11) => { affection_snooze_until = Some(now + Duration::from_secs(3600)); },
                     _ => {}
                 }
                 window = None;
@@ -604,6 +642,12 @@ pub fn run() {
                 "memory" => memory_high,
                 "cpu" => cpu_high >= 6,
                 "break" => idle_seconds < 300 && rest_until.is_none(),
+                "affection" => crate::cognition::reminders_enabled()
+                    && crate::cognition::interaction_mode() == "companion"
+                    && affection_count < daily_limit
+                    && now.saturating_duration_since(last_contact).as_secs() >= interval_seconds
+                    && !affection_snooze_until.is_some_and(|until| now < until)
+                    && dismissals < 3,
                 _ => true,
             };
             relevant && (!event.discretionary() || now.saturating_duration_since(event.created) < Duration::from_secs(1800))
@@ -651,6 +695,8 @@ pub fn run() {
                     });
                 } else if let Some(event) = pending.remove(index) {
                     if let Some(child) = notify(&event) {
+                        if event.kind == "affection" { affection_count += 1; }
+                        last_contact = now;
                         if event.discretionary() { last_discretionary = Some(now); }
                         remember("decision", &format!("{}:show", event.kind));
                         window = Some((event, child));
