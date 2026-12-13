@@ -624,15 +624,17 @@ pub fn run() {
             }
         }
         if window.is_none() {
-            let gap = Duration::from_secs(if crate::cognition::learning_enabled() && dismissals >= 3 { 600 } else { 120 });
+            let mode = crate::cognition::interaction_mode();
+            let gap = Duration::from_secs(if mode == "quiet" { 1800 } else if crate::cognition::learning_enabled() && dismissals >= 3 { 600 } else { 120 });
             let index = pending.iter().position(Notice::urgent).or_else(|| {
-                if !active || crate::cognition::quiet_hours(clock.hour()) { return None; }
+                if !active || mode == "quiet" || crate::cognition::quiet_hours(clock.hour()) { return None; }
                 pending.iter().position(|event| !event.discretionary()).or_else(|| {
                     if active_seconds >= preferred_focus / 2
                         || rest_until.is_some()
                         || last_discretionary.is_some_and(|last| now.duration_since(last) < gap)
                     { return None; }
-                    pending.iter().position(|event| event.advice.is_none() && now >= event.not_before)
+                    pending.iter().position(|event| event.advice.is_none() && now >= event.not_before
+                        && (mode != "work" || matches!(event.kind, "break" | "cpu" | "recovery" | "review")))
                 })
             });
             if let Some(index) = index {

@@ -15,6 +15,7 @@ struct Profile {
     adaptive_learning: bool,
     quiet_start: Option<u32>,
     quiet_end: Option<u32>,
+    interaction_mode: String,
 }
 
 pub(crate) fn config_path(filename: &str) -> Option<PathBuf> {
@@ -48,6 +49,10 @@ impl Profile {
             model_notifications: config["model_notifications"].as_bool().unwrap_or(false),
             quiet_start: config["quiet_start"].as_u64().filter(|hour| *hour < 24).map(|hour| hour as u32),
             quiet_end: config["quiet_end"].as_u64().filter(|hour| *hour < 24).map(|hour| hour as u32),
+            interaction_mode: match config["interaction_mode"].as_str().unwrap_or("work") {
+                "quiet" | "work" | "companion" => config["interaction_mode"].as_str().unwrap_or("work").to_owned(),
+                _ => "work".into(),
+            },
         }
     }
 
@@ -157,6 +162,7 @@ pub fn recent_context() -> Value {
     };
     json!({
         "window_minutes":120,
+        "interaction_mode":Profile::load().interaction_mode,
         "focus_minutes":focus/60,
         "event_counts":counts,
         "recent_events":timeline,
@@ -212,6 +218,10 @@ pub fn reset() -> Result<(), String> {
 
 pub fn reminders_enabled() -> bool {
     Profile::load().reminders
+}
+
+pub fn interaction_mode() -> String {
+    Profile::load().interaction_mode
 }
 
 pub fn focus_seconds(default: u64) -> u64 {
