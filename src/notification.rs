@@ -18,6 +18,7 @@ const FOOTER_GAP: f32 = 4.;
 const FOOTER_HEIGHT: f32 = 18.;
 const ACTION_GAP: f32 = 4.;
 const ACTION_HEIGHT: f32 = 18.;
+const CARD_RADIUS: f32 = 10.;
 const CONTENT_WIDTH: f32 = WIDTH - 2. * RIM_WIDTH - 2. * PADDING_X;
 const FONT: &str = "Noto Sans CJK SC";
 
@@ -257,7 +258,7 @@ impl Render for Card {
         let border_base = base.blend(foreground.opacity(0.15));
         div().size_full().p(px(8.)).opacity(opacity).child(
             // The gradient surround forms the illuminated breathing rim.
-            div().size_full().rounded(px(14.)).p(px(RIM_WIDTH))
+            div().size_full().rounded(px(CARD_RADIUS)).p(px(RIM_WIDTH))
                 .bg(linear_gradient(
                     90.,
                     linear_color_stop(border_base.blend(accent.opacity(rim)), 0.),
@@ -268,7 +269,7 @@ impl Render for Card {
                     BoxShadow::new(px(0.), px(0.), accent.opacity(rim * 0.55).into()).blur_radius(px(5. + rim * 3.)),
                 ])
                 .child(
-                    div().size_full().rounded(px(14. - RIM_WIDTH)).overflow_hidden()
+                    div().size_full().rounded(px(CARD_RADIUS - RIM_WIDTH)).overflow_hidden()
                         .bg(linear_gradient(
                             90.,
                             linear_color_stop(base.blend(accent.opacity(halo * 0.7)), 0.),
