@@ -202,10 +202,8 @@ pub fn diagnose() -> String {
 
 /// User-defined desktop routines with an explicit, bounded set of operations.
 pub fn routine(name: &str) -> Result {
-    let path = crate::cognition::config_path("routines.json").ok_or("无法定位配置目录")?;
-    let config: Value = serde_json::from_str(&std::fs::read_to_string(path).map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())?;
-    let routines = config.as_object().ok_or("routines.json 必须为 JSON 对象")?;
+    let config = crate::cognition::config_section("routines").ok_or("config.json 缺少 routines 配置")?;
+    let routines = config.as_object().ok_or("config.json 中的 routines 必须为 JSON 对象")?;
     if name.is_empty() {
         let mut names: Vec<_> = routines.keys().map(String::as_str).collect();
         names.sort_unstable();
@@ -235,9 +233,7 @@ pub fn service_report(unit: &str, user: bool) -> Result {
 
 /// Run user-configured, absolute desktop settings once per rule and day.
 pub fn scheduled_automations(clock: &chrono::DateTime<chrono::Local>, event: Option<&str>) {
-    let Some(path) = crate::cognition::config_path("automations.json") else { return; };
-    let Ok(contents) = std::fs::read_to_string(path) else { return; };
-    let Ok(rules) = serde_json::from_str::<Vec<Value>>(&contents) else { return; };
+    let Some(rules) = crate::cognition::config_section("automations").and_then(|value| value.as_array().cloned()) else { return; };
     let Ok(state) = crate::monitor::state_dir() else { return; };
     let time = clock.format("%H:%M").to_string();
     let date = clock.format("%Y-%m-%d").to_string();

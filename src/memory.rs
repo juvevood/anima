@@ -185,9 +185,7 @@ pub fn routine_suggestions() -> Vec<Value> {
         let Some(name) = entry["text"].as_str() else { continue; };
         groups.entry((name.to_owned(), time.hour() * 4 + time.minute() / 15)).or_default().insert(time.date_naive());
     }
-    let config: Value = crate::cognition::config_path("routines.json")
-        .and_then(|path| fs::read_to_string(path).ok())
-        .and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+    let config = crate::cognition::config_section("routines").unwrap_or_default();
     let mut suggestions = Vec::new();
     for ((name, slot), days) in groups {
         if days.len() < 3 { continue; }
@@ -412,11 +410,10 @@ pub fn open_window() {
 
 /// Explicitly configured embedding provider, with cached vectors per record.
 pub fn semantic_search(query: &str, limit: usize) -> Result<Vec<(String, Value)>, String> {
-    let config_path = crate::cognition::config_path("embedding.json").ok_or("无法定位配置目录")?;
-    let config: Value = serde_json::from_str(&fs::read_to_string(config_path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    let url = config["url"].as_str().ok_or("embedding.json 缺少 url")?.trim_end_matches('/');
+    let config = crate::cognition::config_section("embedding").ok_or("config.json 缺少 embedding 配置")?;
+    let url = config["url"].as_str().ok_or("config.json embedding 缺少 url")?.trim_end_matches('/');
     let url = if url.ends_with("/embeddings") { url.to_owned() } else { format!("{url}/embeddings") };
-    let model = config["model"].as_str().ok_or("embedding.json 缺少 model")?;
+    let model = config["model"].as_str().ok_or("config.json embedding 缺少 model")?;
     let embed = |input: &str| -> Result<Vec<f64>, String> {
         use std::process::{Command, Stdio};
         let mut command = Command::new("curl");

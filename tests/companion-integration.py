@@ -29,9 +29,9 @@ with tempfile.TemporaryDirectory(prefix='anima-companion-test-') as directory:
     server = http.server.HTTPServer(('127.0.0.1', 0), Model)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     env = dict(os.environ, XDG_CONFIG_HOME=str(root / 'config'),
-               XDG_STATE_HOME=str(root / 'state'),
-               ANIMA_LLM_URL=f'http://127.0.0.1:{server.server_port}', ANIMA_LLM_MODEL='test',
-               ANIMA_LLM_WIRE_API='chat', NO_PROXY='127.0.0.1')
+               XDG_STATE_HOME=str(root / 'state'), NO_PROXY='127.0.0.1')
+    (config / 'config.json').write_text(json.dumps({'llm': {
+        'url': f'http://127.0.0.1:{server.server_port}', 'model': 'test', 'wire_api': 'chat'}}))
     timestamp = datetime.datetime.now().astimezone().isoformat()
     records = [dict(time=timestamp, kind=kind, text=text) for kind, text in
                [('preference','PRIVATE_PREFERENCE'),('task-started','PRIVATE_TASK'),
@@ -43,8 +43,9 @@ with tempfile.TemporaryDirectory(prefix='anima-companion-test-') as directory:
     assert context['event_counts']['task-started'] == 1
     assert len(context['recent_events']) == 3
     for share in [False, True]:
-        (config / 'persona.json').write_text(json.dumps(dict(personality='lover',
-             share_memory=share, share_system_context=True)))
+        settings = json.loads((config / 'config.json').read_text())
+        settings['persona'] = dict(personality='lover', share_memory=share, share_system_context=True)
+        (config / 'config.json').write_text(json.dumps(settings))
         (state / 'conversation.json').unlink(missing_ok=True)
         with (root / 'output').open('w') as output:
             process = subprocess.Popen([binary,'chat','今天想安静地待一会儿'],env=env,

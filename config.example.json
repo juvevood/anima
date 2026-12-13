@@ -1,0 +1,31 @@
+{
+  "persona": {
+    "name": "Anima",
+    "address": "你",
+    "personality": "friend",
+    "style": "",
+    "share_memory": false,
+    "share_system_context": false,
+    "reminders": true,
+    "adaptive_learning": true,
+    "model_decisions": false,
+    "model_notifications": false,
+    "interaction_mode": "work",
+    "affection_interval_minutes": 45,
+    "affection_daily_limit": 4
+  },
+  "llm": {
+    "url": "https://api.example.com/v1",
+    "wire_api": "chat",
+    "model": "your-model",
+    "api_key": ""
+  },
+  "embedding": {
+    "url": "https://api.example.com/v1",
+    "model": "your-embedding-model",
+    "api_key": ""
+  },
+  "routines": {},
+  "automations": [],
+  "reminders": []
+}

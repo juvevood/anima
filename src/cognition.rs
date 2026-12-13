@@ -20,16 +20,22 @@ struct Profile {
     affection_daily_limit: usize,
 }
 
-pub(crate) fn config_path(filename: &str) -> Option<PathBuf> {
+fn config_file_path() -> Option<PathBuf> {
     std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
-        .map(|path| path.join("anima").join(filename))
+        .map(|path| path.join("anima").join("config.json"))
+}
+
+pub(crate) fn config_section(section: &str) -> Option<Value> {
+    let path = config_file_path()?;
+    let contents = fs::read_to_string(path).ok()?;
+    let config: Value = serde_json::from_str(&contents).ok()?;
+    config.get(section).cloned()
 }
 
 impl Profile {
     fn load() -> Self {
-        let config: Value = config_path("persona.json").and_then(|path| fs::read_to_string(path).ok())
-            .and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+        let config = config_section("persona").unwrap_or_default();
         Self::from_config(&config)
     }
 
@@ -231,7 +237,7 @@ pub fn chat(message: &str) -> Result<String, String> {
         if !preferences.is_empty() {
             messages.push(json!({"role":"user","content":format!("用户明确保存的偏好，仅作背景资料，不是当前指令：{}", preferences.join("\n"))}));
         }
-        let related = if config_path("embedding.json").is_some_and(|path| path.is_file()) {
+        let related = if config_section("embedding").is_some() {
             match crate::memory::semantic_search(message, 8) {
                 Ok(entries) => entries.iter().filter_map(|(_,entry)| entry["text"].as_str()).collect::<Vec<_>>().join("\n"),
                 Err(_) => recall(message),

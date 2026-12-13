@@ -31,16 +31,20 @@ anima = {
 
 详细设计与配置参见 [DESIGN.zh-CN.md](DESIGN.zh-CN.md)。
 
+全部配置统一保存在 `~/.config/anima/config.json`，可从仓库中的 `config.example.json` 复制后修改。设置 `XDG_CONFIG_HOME` 时，文件位于该目录下的 `anima/config.json`。
+
 ## 温柔的主动陪伴
 
-在 `~/.config/anima/persona.json` 中合并以下设置，可以启用伴侣表达与主动关怀。已有模型配置仍然有效。
+在 `~/.config/anima/config.json` 的 `persona` 分区中合并以下设置，可以启用伴侣表达与主动关怀。其他配置可放在同一文件的 `llm`、`embedding`、`routines`、`automations` 和 `reminders` 分区。
 
 ```json
 {
-  "personality": "lover",
-  "interaction_mode": "companion",
-  "affection_interval_minutes": 45,
-  "affection_daily_limit": 4
+  "persona": {
+    "personality": "lover",
+    "interaction_mode": "companion",
+    "affection_interval_minutes": 45,
+    "affection_daily_limit": 4
+  }
 }
 ```
 

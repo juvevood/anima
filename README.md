@@ -31,3 +31,5 @@ Include `inputs.anima.homeManagerModules.default` in your Home Manager imports.
 The module provides a desktop launcher, notification and companion services, and Zsh task feedback.
 
 See [DESIGN.md](DESIGN.md) for the architecture and configuration.
+
+All settings live in `~/.config/anima/config.json`. Start from `config.example.json` and edit it as needed. With `XDG_CONFIG_HOME` set, the file lives at `$XDG_CONFIG_HOME/anima/config.json`.

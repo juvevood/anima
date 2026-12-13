@@ -135,10 +135,11 @@ Noctalia Shell 负责锁屏、关闭屏幕和休眠。Anima 负责用户活动�
 | 任务规划 | 已实现 | 最多五个已支持的桌面操作，逐步报告结果 |
 | 多事件关联推理 | 已实现 | 最近两小时任务结果、专注时长、系统异常及反馈时间线参与聊天与主动决策 |
 
-在 `~/.config/anima/persona.json`（或 XDG_CONFIG_HOME 下的相应路径）中配置人格。
+全部设置统一保存在 `~/.config/anima/config.json`，可从仓库中的 `config.example.json` 复制后修改。设置 XDG_CONFIG_HOME 时，文件位于相应目录下的 `anima/config.json`。在 `persona` 分区中配置人格。
 
 ```json
 {
+  "persona": {
   "name": "Anima",
   "address": "Juve",
   "personality": "friend",
@@ -151,6 +152,7 @@ Noctalia Shell 负责锁屏、关闭屏幕和休眠。Anima 负责用户活动�
   "adaptive_learning": true,
   "quiet_start": 23,
   "quiet_end": 7
+  }
 }
 ```
 
@@ -197,15 +199,17 @@ anima event zed started "构建任务"
 anima event zed completed "构建任务"
 ```
 
-语义检索使用独立 Embedding 接口，向量按记录缓存并按余弦相似度排序。配置 `~/.config/anima/embedding.json`，包含 OpenAI 兼容接口 url、model 和可选 api_key。执行 `anima semantic "查询内容"` 时会把最多 200 条最近的任务、笔记及 Agent 事件文本提供给所选接口。
+语义检索使用独立 Embedding 接口，向量按记录缓存并按余弦相似度排序。在 `~/.config/anima/config.json` 的 `embedding` 分区配置 OpenAI 兼容接口 url、model 和可选 api_key。执行 `anima semantic "查询内容"` 时会把最多 200 条最近的任务、笔记及 Agent 事件文本提供给所选接口。
 
 Embedding 配置示例：
 
 ```json
 {
+  "embedding": {
   "url": "https://api.example.com/v1",
   "model": "text-embedding-3-small",
   "api_key": "your-api-key"
+  }
 }
 ```
 
@@ -273,14 +277,16 @@ Zed 的全局任务包含 Anima Cargo build、Cargo test 和 npm test。任务�
 
 可使用 `anima diagnose` 查看本机诊断报告。
 
-在 `~/.config/anima/routines.json` 中配置桌面流程。
+在 `~/.config/anima/config.json` 的 `routines` 分区中配置桌面流程。
 
 ```json
 {
+  "routines": {
   "工作模式": [
     {"action": "workspace", "index": 3},
     {"action": "open", "app": "dev.zed.Zed"}
   ]
+  }
 }
 ```
 
@@ -328,18 +334,20 @@ journalctl --user -u anima -u anima-notifications -f
 
 ### 模型配置
 
-在 `~/.config/anima/llm.json`（或 XDG_CONFIG_HOME 下的相应路径）中保存第三方 OpenAI 兼容接口配置。
+在 `~/.config/anima/config.json` 的 `llm` 分区中保存第三方 OpenAI 兼容接口配置。
 
 ```json
 {
-  "url": "https://api.example.com/v1",
-  "wire_api": "responses",
-  "model": "your-model",
-  "api_key": "your-api-key"
+  "llm": {
+    "url": "https://api.example.com/v1",
+    "wire_api": "responses",
+    "model": "your-model",
+    "api_key": "your-api-key"
+  }
 }
 ```
 
-使用 `chmod 600 ~/.config/anima/llm.json` 限制配置文件读取权限。环境变量 ANIMA_LLM_URL、ANIMA_LLM_MODEL、ANIMA_LLM_KEY 优先于文件对应字段。wire_api 支持 responses 和 chat（默认），url 可填写 /v1 基础地址或对应的完整接口地址。ANIMA_LLM_WIRE_API 可覆盖协议配置。接口无需认证时可以省略 api_key。每次模型请求重新读取配置。
+使用 `chmod 600 ~/.config/anima/config.json` 限制配置文件读取权限。环境变量 ANIMA_LLM_URL、ANIMA_LLM_MODEL、ANIMA_LLM_KEY 优先于文件对应字段。wire_api 支持 responses 和 chat（默认），url 可填写 /v1 基础地址或对应的完整接口地址。ANIMA_LLM_WIRE_API 可覆盖协议配置。接口无需认证时可以省略 api_key。每次模型请求重新读取配置。
 
 调用 `anima chat "今天工作有点累"` 进行测试。当前显式对话将用户输入及最近会话历史发送到配置的接口。只有开启 share_memory 才会额外发送匹配的本地任务记忆。
 
@@ -347,20 +355,22 @@ journalctl --user -u anima -u anima-notifications -f
 
 ### 自定义提醒
 
-在 `~/.config/anima/reminders.json` 中保存定时或场景提醒。
+在 `~/.config/anima/config.json` 的 `reminders` 分区中保存定时或场景提醒。
 
 ```json
-[
+{
+"reminders": [
   {"time": "12:00", "message": "记得吃午饭。"},
   {"event": "break", "message": "喝口水，活动一下肩膀。"}
 ]
+}
 ```
 
 ## 11. 构建与验收状态
 
 主动决策版本已通过 Nix 软件包构建。个性化学习版本首次构建在活跃时段格式化处报 E0425，已修正变量引用。包含紧凑通知的最新版本需要重新构建确认。此前软件包构建的 Cargo check 阶段执行成功，但项目当前没有 Rust 单元测试。
 
-本机已存在 persona.json、llm.json、embedding.json、routines.json、automations.json、reminders.json 六份配置。此前 Embedding 接口实测返回 model_not_found，尚需重新验证。用户已报告配置 Codex notify，实际回调待确认。通知正文和中文输入法仍需在实际桌面验证。
+人格、模型、Embedding、流程、自动化和提醒设置统一保存在 `~/.config/anima/config.json`。此前 Embedding 接口实测返回 model_not_found，尚需重新验证。用户已报告配置 Codex notify，实际回调待确认。通知正文和中文输入法仍需在实际桌面验证。
 
 ## 12. 剩余工作
 
@@ -373,14 +383,15 @@ journalctl --user -u anima -u anima-notifications -f
 
 ## 13. 上下文与自动化
 
-人格配置 persona.json 中的 `share_system_context` 可设为 true，允许显式聊天携带本地时间与内存摘要。默认关闭。执行模型生成的桌面计划后，会根据真实执行结果生成简短反馈，模型请求失败时保留本地结果。
+`config.json` 的 `persona` 分区中，`share_system_context` 可设为 true，允许显式聊天携带本地时间与内存摘要。默认关闭。执行模型生成的桌面计划后，会根据真实执行结果生成简短反馈，模型请求失败时保留本地结果。
 
 `anima diagnose` 增加 CPU、内存、I/O PSI 压力、OOM 日志计数及高内存进程。`anima diagnose <unit> --user` 查看用户服务状态及近期日志。
 
-在 ~/.config/anima/automations.json 中配置定时或提醒事件触发的桌面自动化。
+在 `~/.config/anima/config.json` 的 `automations` 分区中配置定时或提醒事件触发的桌面自动化。
 
 ```json
-[
+{
+"automations": [
   {
     "id": "evening",
     "enabled": true,
@@ -394,6 +405,7 @@ journalctl --user -u anima -u anima-notifications -f
     "actions": [{"action": "volume_set", "percent": 25}, {"action": "workspace", "index": 3}]
   }
 ]
+}
 ```
 
 定时规则在桌面活跃且匹配分钟时执行。事件规则在对应通知显示时执行。每个 ID 每日最多执行一次，执行记录持久化以避免服务重启后重复触发。支持 open、workspace、volume_set、brightness_set。失败时停止后续步骤，结果保存在 automation 记忆记录中。
@@ -402,15 +414,15 @@ journalctl --user -u anima -u anima-notifications -f
 
 本地决策默认启用。资源告警优先显示，休息、日程及用户请求的回顾优先于普通关怀。普通关怀在桌面空闲、免打扰时段、休息期间或专注时间达到设定目标的一半时等待合适时机。普通关怀之间至少间隔两分钟，最近 24 小时内最近八次反馈中有三次主动关闭时，间隔延长至十分钟。普通关怀等待超过 30 分钟时过期，已经恢复的资源告警也会从等待队列清除。
 
-将 persona.json 的 `model_decisions` 设为 true 可使用现有 LLM 接口辅助判断普通关怀的合适时机。模型只接收事件类别、本地小时、已专注分钟数和近期关闭次数，每条提醒至多咨询一次，允许推迟两分钟。请求在后台执行，接口失败时按本地规则处理。资源告警和休息提醒保留本地优先级。决策结果记录于本地记忆，可用 `anima memory decision` 查询。
+将 `config.json` 的 `persona` 分区中 `model_decisions` 设为 true 可使用现有 LLM 接口辅助判断普通关怀的合适时机。模型只接收事件类别、本地小时、已专注分钟数和近期关闭次数，每条提醒至多咨询一次，允许推迟两分钟。请求在后台执行，接口失败时按本地规则处理。资源告警和休息提醒保留本地优先级。决策结果记录于本地记忆，可用 `anima memory decision` 查询。
 
 ### 个性化学习
 
 默认启用本地自适应学习。近期 30 天内至少三次有效休息反馈后，依据延后休息的比例调整专注间隔为 60、70 或 80 分钟。服务每五分钟更新学习结果，休息反馈后立即更新。显式设置的 focus_minutes 优先。普通提醒的间隔也根据近期主动关闭次数调整。
 
-`anima habits` 查看近七天的活跃时间、任务统计、当前专注提醒间隔与重复流程建议数量。`anima suggestions` 输出学习到的自动化建议。过去 30 天内，在同一 15 分钟时段的至少三个不同日期成功手动运行同一个流程后，生成对应的定时规则草案。草案中的 enabled 默认为 false，可检查后复制到 automations.json 并按需启用。当前支持应用启动、工作区、绝对音量和亮度设定。
+`anima habits` 查看近七天的活跃时间、任务统计、当前专注提醒间隔与重复流程建议数量。`anima suggestions` 输出学习到的自动化建议。过去 30 天内，在同一 15 分钟时段的至少三个不同日期成功手动运行同一个流程后，生成对应的定时规则草案。草案中的 enabled 默认为 false，可检查后复制到 `config.json` 的 `automations` 分区并按需启用。当前支持应用启动、工作区、绝对音量和亮度设定。
 
-将 persona.json 中的 adaptive_learning 设为 false 可关闭自适应调整及重复流程建议。学习数据通过已有本地记忆保存。
+将 `config.json` 的 `persona` 分区中 `adaptive_learning` 设为 false 可关闭自适应调整及重复流程建议。学习数据通过已有本地记忆保存。
 
 
 ### 深度上下文与综合诊断

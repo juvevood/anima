@@ -237,8 +237,8 @@ fn notify(notice: &Notice) -> Option<Child> {
     remember("companion-contact", notice.kind);
     crate::actions::scheduled_automations(&Local::now(), Some(notice.kind));
     let mut body = notice.body.clone();
-    if let Some(path) = crate::cognition::config_path("reminders.json") {
-        if let Some(rules) = fs::read_to_string(path).ok().and_then(|text| serde_json::from_str::<Vec<Value>>(&text).ok()) {
+    {
+        if let Some(rules) = crate::cognition::config_section("reminders").and_then(|value| value.as_array().cloned()) {
             for rule in rules.iter().take(50).filter(|rule| rule["event"].as_str() == Some(notice.kind)) {
                 if let Some(message) = rule["message"].as_str() {
                     body.push('\n');
@@ -392,10 +392,7 @@ impl Health {
 }
 
 fn scheduled_reminders(clock: &chrono::DateTime<Local>, pending: &mut VecDeque<Notice>, fired: &mut HashSet<String>) {
-    let Some(path) = crate::cognition::config_path("reminders.json") else { return; };
-    let Ok(contents) = fs::read_to_string(path) else { return; };
-    let Ok(config) = serde_json::from_str::<Value>(&contents) else { return; };
-    let Some(rules) = config.as_array() else { return; };
+    let Some(rules) = crate::cognition::config_section("reminders").and_then(|value| value.as_array().cloned()) else { return; };
     let time = clock.format("%H:%M").to_string();
     let date = clock.format("%Y-%m-%d").to_string();
     fired.retain(|key| key.starts_with(&date));
@@ -714,21 +711,13 @@ pub fn model_request(messages: Vec<Value>) -> Result<String, String> {
 }
 
 pub fn model_request_with_timeout(messages: Vec<Value>, timeout: u64) -> Result<String, String> {
-    let config = match crate::cognition::config_path("llm.json") {
-        Some(path) => match fs::read_to_string(&path) {
-            Ok(contents) => serde_json::from_str::<Value>(&contents)
-                .map_err(|error| format!("LLM 配置文件格式错误：{error}"))?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Value::Null,
-            Err(error) => return Err(format!("无法读取 LLM 配置：{error}")),
-        },
-        None => Value::Null,
-    };
+    let config = crate::cognition::config_section("llm").unwrap_or(Value::Null);
     let setting = |variable: &str, field: &str| {
         std::env::var(variable).ok().or_else(|| config[field].as_str().map(str::to_owned))
             .filter(|value| !value.trim().is_empty())
     };
-    let endpoint = setting("ANIMA_LLM_URL", "url").ok_or("请在 anima/llm.json 中设置 url 或 ANIMA_LLM_URL")?;
-    let model = setting("ANIMA_LLM_MODEL", "model").ok_or("请在 anima/llm.json 中设置 model 或 ANIMA_LLM_MODEL")?;
+    let endpoint = setting("ANIMA_LLM_URL", "url").ok_or("请在 anima/config.json 的 llm 分区中设置 url 或 ANIMA_LLM_URL")?;
+    let model = setting("ANIMA_LLM_MODEL", "model").ok_or("请在 anima/config.json 的 llm 分区中设置 model 或 ANIMA_LLM_MODEL")?;
     let protocol = setting("ANIMA_LLM_WIRE_API", "wire_api").unwrap_or_else(|| {
         if endpoint.trim_end_matches('/').ends_with("/responses") { "responses".into() } else { "chat".into() }
     });

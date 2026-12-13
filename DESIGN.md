@@ -131,10 +131,11 @@ Coverage is 100% (9 implemented, zero partial, 9 total).
 | Task planning | Implemented | Up to five supported desktop actions with step-by-step results |
 | Multi-event context | Implemented | Use task results, focus duration, system anomalies and feedback timeline from the latest two hours in chat and proactive decisions |
 
-Configure personality in `~/.config/anima/persona.json` or the corresponding XDG_CONFIG_HOME path.
+All settings live in `~/.config/anima/config.json`. Start from the repository's `config.example.json` and edit it as needed. With XDG_CONFIG_HOME set, the file lives at `$XDG_CONFIG_HOME/anima/config.json`. Configure personality in its `persona` section.
 
 ```json
 {
+  "persona": {
   "name": "Anima",
   "address": "Juve",
   "personality": "friend",
@@ -147,6 +148,7 @@ Configure personality in `~/.config/anima/persona.json` or the corresponding XDG
   "adaptive_learning": true,
   "quiet_start": 23,
   "quiet_end": 7
+  }
 }
 ```
 
@@ -193,13 +195,15 @@ anima event zed started "Build task"
 anima event zed completed "Build task"
 ```
 
-Semantic retrieval uses a separate embedding endpoint. Vectors are cached per record and ranked by cosine similarity. Configure `~/.config/anima/embedding.json` with an OpenAI-compatible url, model and optional api_key. Running `anima semantic "query"` sends text from up to 200 recent tasks, notes and agent events to the selected endpoint.
+Semantic retrieval uses a separate embedding endpoint. Vectors are cached per record and ranked by cosine similarity. Configure the `embedding` section of `~/.config/anima/config.json` with an OpenAI-compatible url, model and optional api_key. Running `anima semantic "query"` sends text from up to 200 recent tasks, notes and agent events to the selected endpoint.
 
 ```json
 {
+  "embedding": {
   "url": "https://api.example.com/v1",
   "model": "text-embedding-3-small",
   "api_key": "your-api-key"
+  }
 }
 ```
 
@@ -267,14 +271,16 @@ Coverage is 100% (12 implemented, zero partial, 12 total).
 
 Use `anima diagnose` to view local diagnostics.
 
-Configure desktop routines in `~/.config/anima/routines.json`.
+Configure desktop routines in the `routines` section of `~/.config/anima/config.json`.
 
 ```json
 {
+  "routines": {
   "work-mode": [
     {"action": "workspace", "index": 3},
     {"action": "open", "app": "dev.zed.Zed"}
   ]
+  }
 }
 ```
 
@@ -324,18 +330,20 @@ journalctl --user -u anima -u anima-notifications -f
 
 ### Model configuration
 
-Save third-party OpenAI-compatible endpoint configuration in `~/.config/anima/llm.json` or the equivalent XDG_CONFIG_HOME path.
+Save third-party OpenAI-compatible endpoint configuration in the `llm` section of `~/.config/anima/config.json` or the equivalent XDG_CONFIG_HOME path.
 
 ```json
 {
+  "llm": {
   "url": "https://api.example.com/v1",
   "wire_api": "responses",
   "model": "your-model",
   "api_key": "your-api-key"
+  }
 }
 ```
 
-Use `chmod 600 ~/.config/anima/llm.json` to restrict file access. ANIMA_LLM_URL, ANIMA_LLM_MODEL and ANIMA_LLM_KEY override the corresponding fields. The wire_api field supports responses and chat (default). The URL can be a /v1 base or the full endpoint. ANIMA_LLM_WIRE_API overrides protocol configuration. Omit api_key when authentication is unnecessary. Configuration is read again on every model request.
+Use `chmod 600 ~/.config/anima/config.json` to restrict file access. ANIMA_LLM_URL, ANIMA_LLM_MODEL and ANIMA_LLM_KEY override the corresponding fields. The wire_api field supports responses and chat (default). The URL can be a /v1 base or the full endpoint. ANIMA_LLM_WIRE_API overrides protocol configuration. Omit api_key when authentication is unnecessary. Configuration is read again on every model request.
 
 Test with `anima chat "I'm a little tired from work today"`. Explicit conversations send user input and recent conversation history to the configured endpoint. Matching task memories are included only when share_memory is enabled.
 
@@ -343,20 +351,22 @@ Use `ANIMA_MUTE` to disable emotional sounds.
 
 ### Custom reminders
 
-Save scheduled or contextual reminders in `~/.config/anima/reminders.json`.
+Save scheduled or contextual reminders in the `reminders` section of `~/.config/anima/config.json`.
 
 ```json
-[
+{
+"reminders": [
   {"time": "12:00", "message": "Remember to have lunch."},
   {"event": "break", "message": "Drink some water and stretch your shoulders."}
 ]
+}
 ```
 
 ## 11. Build and acceptance status
 
 The proactive decision version passed its Nix package build. The first personalization build failed with E0425 while formatting active periods, and the variable reference has been corrected. The latest version with compact notifications needs a fresh build. Cargo check succeeded in an earlier package build. The project currently has no Rust unit tests.
 
-The development machine has six configuration files, persona.json, llm.json, embedding.json, routines.json, automations.json and reminders.json. The embedding endpoint previously returned model_not_found and needs retesting. Codex notify has reportedly been configured and the callback needs verification. Notification bodies and Chinese input methods still require desktop testing.
+Personality, model, embedding, routine, automation and reminder settings all live in `~/.config/anima/config.json`. The embedding endpoint previously returned model_not_found and needs retesting. Codex notify has reportedly been configured and the callback needs verification. Notification bodies and Chinese input methods still require desktop testing.
 
 ## 12. Remaining work
 
@@ -369,14 +379,15 @@ The development machine has six configuration files, persona.json, llm.json, emb
 
 ## 13. Context and automation
 
-Set share_system_context to true in persona.json to allow explicit chat to include local time and memory summaries. It defaults to false. After executing a model-generated desktop plan, Anima produces brief feedback based on real results. Local results remain available if the model request fails.
+Set share_system_context to true in the `persona` section of `config.json` to allow explicit chat to include local time and memory summaries. It defaults to false. After executing a model-generated desktop plan, Anima produces brief feedback based on real results. Local results remain available if the model request fails.
 
 `anima diagnose` includes CPU, memory and I/O PSI pressure, OOM log counts and high-memory processes. Use `anima diagnose <unit> --user` for user service status and recent logs.
 
-Configure scheduled or reminder-triggered desktop automation in ~/.config/anima/automations.json.
+Configure scheduled or reminder-triggered desktop automation in the `automations` section of `~/.config/anima/config.json`.
 
 ```json
-[
+{
+"automations": [
   {
     "id": "evening",
     "enabled": true,
@@ -390,6 +401,7 @@ Configure scheduled or reminder-triggered desktop automation in ~/.config/anima/
     "actions": [{"action": "volume_set", "percent": 25}, {"action": "workspace", "index": 3}]
   }
 ]
+}
 ```
 
 Scheduled rules execute when the desktop is active and the minute matches. Event rules execute when the corresponding notification appears. Each ID executes at most once per day, with persistent execution records to avoid duplicate triggers after service restarts. Supported actions are open, workspace, volume_set and brightness_set. Execution stops on failure and results are stored in automation memory records.
@@ -398,15 +410,15 @@ Scheduled rules execute when the desktop is active and the minute matches. Event
 
 Local decisions are enabled by default. Resource alerts take precedence, followed by breaks, schedules and requested reviews ahead of ordinary care. Ordinary care waits during idle periods, quiet hours, breaks or when focus time has reached half the configured goal. Ordinary care reminders are spaced at least two minutes apart. If three of the latest eight responses within 24 hours are dismissals, the interval increases to ten minutes. Ordinary care expires after 30 minutes in the queue. Recovered resource alerts are also removed.
 
-Set model_decisions to true in persona.json to use the existing LLM interface for timing ordinary care. The model receives only event category, local hour, focus minutes and recent dismissal count. Each reminder can be evaluated once and postponed by two minutes. Requests run in the background, with local rules as a fallback. Resource alerts and break reminders retain local priority. Decisions are stored in local memory and can be queried with `anima memory decision`.
+Set model_decisions to true in the `persona` section of `config.json` to use the existing LLM interface for timing ordinary care. The model receives only event category, local hour, focus minutes and recent dismissal count. Each reminder can be evaluated once and postponed by two minutes. Requests run in the background, with local rules as a fallback. Resource alerts and break reminders retain local priority. Decisions are stored in local memory and can be queried with `anima memory decision`.
 
 ### Personalized learning
 
 Local adaptive learning is enabled by default. After at least three valid break responses during the last 30 days, the ratio of postponed breaks adjusts focus intervals to 60, 70 or 80 minutes. The service updates learning every five minutes and immediately after break feedback. An explicit focus_minutes setting takes precedence. Ordinary reminder intervals also adjust based on recent dismissals.
 
-`anima habits` displays seven days of activity, task statistics, the current focus interval and recurring routine suggestion counts. `anima suggestions` lists learned automation suggestions. Successfully running the same routine manually on at least three distinct days in the same 15-minute time slot over the past 30 days generates a scheduled rule draft. The draft defaults to enabled=false and can be reviewed and copied into automations.json for activation. Supported actions include app launching, workspaces, absolute volume and brightness.
+`anima habits` displays seven days of activity, task statistics, the current focus interval and recurring routine suggestion counts. `anima suggestions` lists learned automation suggestions. Successfully running the same routine manually on at least three distinct days in the same 15-minute time slot over the past 30 days generates a scheduled rule draft. The draft defaults to enabled=false and can be reviewed and copied into the `automations` section of `config.json` for activation. Supported actions include app launching, workspaces, absolute volume and brightness.
 
-Set adaptive_learning to false in persona.json to disable adaptive adjustments and recurring routine suggestions. Learning data is stored in the existing local memory.
+Set adaptive_learning to false in the `persona` section of `config.json` to disable adaptive adjustments and recurring routine suggestions. Learning data is stored in the existing local memory.
 
 ### Deep context and comprehensive diagnostics
 
