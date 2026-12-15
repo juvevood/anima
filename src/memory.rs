@@ -131,10 +131,19 @@ pub fn add_goal(text: &str) -> io::Result<()> {
 }
 
 pub fn complete_goal(query: &str) -> io::Result<()> {
+    mark_goal(query, false)
+}
+
+pub fn complete_exact_goal(query: &str) -> io::Result<()> {
+    mark_goal(query, true)
+}
+
+fn mark_goal(query: &str, exact: bool) -> io::Result<()> {
     let (path, _lock) = locked()?;
     let mut lines = read(&path)?;
     let (index, _, mut entry) = records(&lines).into_iter().find(|(_, _, entry)| {
-        entry["kind"] == "goal" && entry["status"] != "done" && entry["text"].as_str().is_some_and(|text| text.contains(query))
+        entry["kind"] == "goal" && entry["status"] != "done" && entry["text"].as_str()
+            .is_some_and(|text| if exact { text == query } else { text.contains(query) })
     }).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "没有找到匹配的目标"))?;
     entry["status"] = json!("done");
     entry["completed_at"] = json!(Local::now().to_rfc3339());

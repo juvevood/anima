@@ -1,6 +1,10 @@
 //! Local, deterministic pacing for optional companionship.
 //! No model request is needed to decide whether to interrupt.
 
+pub fn resets_contact(kind: &str) -> bool {
+    matches!(kind, "greeting" | "return" | "anniversary" | "night" | "affection" | "chat")
+}
+
 pub struct Moment<'a> {
     pub active: bool,
     pub companion_mode: bool,
@@ -8,6 +12,7 @@ pub struct Moment<'a> {
     pub resting: bool,
     pub focused_seconds: u64,
     pub since_contact: u64,
+    pub since_notice: u64,
     pub interval_seconds: u64,
     pub sent_today: usize,
     pub daily_limit: usize,
@@ -16,11 +21,14 @@ pub struct Moment<'a> {
     pub name: &'a str,
 }
 
+pub fn eligible(moment: &Moment<'_>) -> bool {
+    moment.active && moment.companion_mode && !moment.quiet && !moment.resting
+        && moment.focused_seconds < 1500 && moment.since_contact >= moment.interval_seconds
+        && moment.since_notice >= 300 && moment.sent_today < moment.daily_limit && moment.dismissals < 3
+}
+
 pub fn invitation(moment: &Moment<'_>) -> Option<String> {
-    if !moment.active || !moment.companion_mode || moment.quiet || moment.resting
-        || moment.focused_seconds >= 1500 || moment.since_contact < moment.interval_seconds
-        || moment.sent_today >= moment.daily_limit || moment.dismissals >= 3
-    { return None; }
+    if !eligible(moment) { return None; }
     let lines = match moment.hour {
         0..=6 | 22..=23 => [
             "夜已经很安静了。手上的事告一段落，就给自己留一点休息的时间吧。",
@@ -52,8 +60,26 @@ mod tests {
 
     fn moment() -> Moment<'static> {
         Moment { active: true, companion_mode: true, quiet: false, resting: false,
-            focused_seconds: 60, since_contact: 2700, interval_seconds: 2700,
+            focused_seconds: 60, since_contact: 2700, since_notice: 2700, interval_seconds: 2700,
             sent_today: 0, daily_limit: 4, dismissals: 0, hour: 15, name: "Juve" }
+    }
+
+    #[test]
+    fn continuous_work_allows_care_after_a_break_without_stacking_popups() {
+        let mut state = moment();
+        let mut contact = 0;
+        let mut notice = 0;
+        for (minute, kind) in [(0, "greeting"), (31, "heat"), (38, "recovery"), (60, "break")] {
+            notice = minute * 60;
+            if resets_contact(kind) { contact = notice; }
+        }
+        for elapsed in [299, 300] {
+            state.since_notice = elapsed;
+            state.since_contact = notice + elapsed - contact;
+            state.focused_seconds = elapsed;
+            assert_eq!(eligible(&state), elapsed == 300);
+        }
+        assert!(resets_contact("affection") && resets_contact("return"));
     }
 
     #[test]

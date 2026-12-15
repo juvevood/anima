@@ -21,6 +21,10 @@ use gpui::{CursorStyle, ElementInputHandler, EntityInputHandler, MouseButton, Pi
 use std::ops::Range;
 
 struct Chat {
+    compact: bool,
+    resident: bool,
+    collapsed: bool,
+    topic_key: Option<String>,
     focus: FocusHandle,
     input: String,
     selection: Range<usize>,
@@ -39,13 +43,19 @@ impl Chat {
         self.busy = true;
         self.error.clear();
         let message = prompt.to_owned();
+        let topic_key = self.topic_key.clone();
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let answer = cx.background_executor().spawn(async move { crate::cognition::chat(&message) }).await;
+            let answer = cx.background_executor().spawn(async move {
+                crate::cognition::chat_with_topic(&message, topic_key.as_deref())
+            }).await;
             let _ = this.update(cx, |chat, cx| {
                 chat.busy = false;
                 match answer {
-                    Ok(answer) => chat.messages.push(json!({"role":"assistant","content":answer})),
+                    Ok(answer) => {
+                        chat.topic_key = None;
+                        chat.messages.push(json!({"role":"assistant","content":answer}));
+                    }
                     Err(error) => chat.error = error,
                 }
                 cx.notify();
@@ -56,25 +66,7 @@ impl Chat {
     fn send(&mut self, cx: &mut Context<Self>) {
         if self.busy || self.marked.is_some() || self.input.trim().is_empty() { return; }
         let message = std::mem::take(&mut self.input);
-        self.selection = 0..0;
-        self.marked = None;
-        self.messages.push(json!({"role":"user","content":message}));
-        self.busy = true;
-        self.error.clear();
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let answer = cx.background_executor().spawn(async move { crate::cognition::chat(&message) }).await;
-            let _ = this.update(cx, |chat, cx| {
-                chat.busy = false;
-                match answer {
-                    Ok(answer) => {
-                        chat.messages.push(json!({"role":"assistant","content":answer}));
-                    }
-                    Err(error) => chat.error = error,
-                }
-                cx.notify();
-            });
-        }).detach();
+        self.send_prompt(&message, cx);
     }
 
 
@@ -89,9 +81,22 @@ impl Render for Chat {
         let text = rgb(foreground);
         let (emotion, hue) = mood();
         let accent = rgb(hue);
+        if self.collapsed {
+            return div().id("presence").size_full().rounded(px(10.)).bg(base)
+                .flex().items_center().justify_center().cursor_pointer()
+                .hover(|style| style.bg(base.blend(accent.opacity(0.15))))
+                .child(crate::notification::pulse(accent))
+                .on_click(cx.listener(|chat, _, window, cx| {
+                    chat.collapsed = false;
+                    chat.messages = crate::cognition::history();
+                    window.resize(Size::new(px(352.), px(390.)));
+                    chat.focus.focus(window, cx);
+                    cx.notify();
+                })).into_any_element();
+        }
         let muted = base.blend(text.opacity(0.65));
         let now = chrono::Local::now();
-        let context = crate::cognition::recent_context();
+        let context = if self.compact { Value::Null } else { crate::cognition::recent_context() };
         let focus_minutes = context["focus_minutes"].as_u64().unwrap_or(0);
         let event_count = context["recent_events"].as_array().map_or(0, Vec::len);
         let phase = match context["phase"].as_str().unwrap_or("quiet") {
@@ -99,6 +104,7 @@ impl Render for Chat {
             "working" => "工作中",
             "recovering" => "整理中",
             "returned" => "刚回来",
+            "completed" => "刚完成",
             _ => "安静陪伴",
         };
         let status = if self.busy { "正在想" } else if event_count > 0 { "刚刚陪你留意着" } else { "随时在这里" };
@@ -119,7 +125,7 @@ impl Render for Chat {
         let input_height = lines.iter().map(|line| line.size(line_height).height).sum::<Pixels>().max(line_height);
         let selection = self.selection.clone();
         let mut messages = div().id("conversation").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap_4();
-        for message in &self.messages {
+        for message in self.messages.iter().skip(if self.compact { self.messages.len().saturating_sub(2) } else { 0 }) {
             let user = message["role"] == "user";
             messages = messages.child(div().w_full().flex().flex_col().gap_1()
                 .child(div().text_size(px(11.)).text_color(if user { muted } else { accent }).child(if user { "你" } else { "Anima" }))
@@ -127,6 +133,7 @@ impl Render for Chat {
                     .child(message["content"].as_str().unwrap_or("").to_owned())));
         }
         div().size_full().bg(base).text_color(text).font_family("Noto Sans CJK SC").p_5().flex().flex_col().gap_4()
+            .when(self.compact, |element| element.rounded(px(10.)).border_1().border_color(accent.opacity(0.5)).p_3().gap_2())
             .on_key_down(cx.listener(|chat, event: &KeyDownEvent, window, cx| {
                 if chat.busy || !chat.focus.is_focused(window) { return; }
                 match event.keystroke.key.as_str() {
@@ -157,19 +164,27 @@ impl Render for Chat {
                 }
             }))
             .child(div().flex().items_center().gap_3()
-                .child(div().w(px(10.)).h(px(10.)).rounded_full().bg(accent))
+                .child(crate::notification::pulse(accent))
                 .child(div().flex_1().flex().flex_col().gap_1()
-                    .child(div().font_weight(FontWeight::BOLD).text_size(px(20.)).child("Anima"))
-                    .child(div().text_size(px(12.)).text_color(accent).child(format!("{emotion} · {phase} · {status}"))))
-                .child(div().text_size(px(12.)).text_color(muted).child(now.format("%H:%M").to_string())))
-            .child(div().flex().gap_2()
+                    .child(div().font_weight(FontWeight::BOLD).text_size(px(16.)).text_color(accent).child("Anima"))
+                    .when(!self.compact, |header| header.child(div().text_size(px(12.)).text_color(accent).child(format!("{emotion} · {phase} · {status}")))))
+                .child(div().text_size(px(12.)).text_color(muted).child(now.format("%H:%M").to_string()))
+                .when(self.compact, |header| header.child(div().id("collapse").cursor_pointer().px_2().child("收起")
+                    .on_click(cx.listener(|chat, _, window, cx| {
+                        if chat.resident {
+                            chat.collapsed = true;
+                            window.resize(Size::new(px(46.), px(40.)));
+                            cx.notify();
+                        } else { cx.quit(); }
+                    })))))
+            .when(!self.compact, |root| root.child(div().flex().gap_2()
                 .child(div().flex_1().rounded_md().bg(text.opacity(0.05)).p_2()
                     .child(div().text_size(px(11.)).text_color(muted).child("最近两小时"))
                     .child(div().text_size(px(14.)).child(if event_count == 0 { "还没有新的动静".to_owned() } else { format!("记录了 {event_count} 个变化") })))
                 .child(div().flex_1().rounded_md().bg(text.opacity(0.05)).p_2()
                     .child(div().text_size(px(11.)).text_color(muted).child("专注时间"))
-                    .child(div().text_size(px(14.)).child(if focus_minutes == 0 { "准备好就开始".to_owned() } else { format!("已专注 {focus_minutes} 分钟") }))))
-            .when(self.messages.is_empty(), |element| element.child(
+                    .child(div().text_size(px(14.)).child(if focus_minutes == 0 { "准备好就开始".to_owned() } else { format!("已专注 {focus_minutes} 分钟") })))))
+            .when(self.messages.is_empty() && !self.compact, |element| element.child(
                 div().rounded_lg().border_1().border_color(accent.opacity(0.25)).bg(accent.opacity(0.06)).p_4()
                     .child(div().text_size(px(16.)).child("我在。"))
                     .child(div().mt_1().text_size(px(13.)).text_color(muted).line_height(px(21.)).child("可以告诉我现在在做什么，或者让我帮你整理一下今天的节奏。"))
@@ -206,26 +221,62 @@ impl Render for Chat {
                     }
                 }).w_full().h(input_height)))
             .child(div().flex().justify_between().items_center()
-                .child(div().text_sm().text_color(muted).child("Enter 发送"))
+                .child(div().text_sm().text_color(muted).child(emotion))
                 .child(div().id("send").cursor_pointer().px_4().py_2().rounded_md().bg(accent.opacity(0.22))
                     .child(if self.busy { "处理中…" } else { "发送" }).on_click(cx.listener(|chat, _, _, cx| chat.send(cx)))))
+            .into_any_element()
     }
 }
 
-pub fn open() {
-    gpui_platform::application().run(|cx: &mut App| {
-        if let Err(error) = cx.open_window(WindowOptions {
+pub fn launch(topic: Option<String>) {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Err(error) = std::process::Command::new(exe).arg("reply").args(topic).env_remove("ANIMA_TOPIC").spawn() {
+            eprintln!("Anima reply: {error}");
+        }
+    }
+}
+
+pub fn open(topic_key: Option<String>, compact: bool, resident: bool) {
+    use gpui::{WindowBackgroundAppearance, WindowKind, layer_shell::*};
+    gpui_platform::application().run(move |cx: &mut App| {
+        let mut options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds { origin: point(px(0.),px(0.)), size: Size::new(px(560.),px(600.)) })),
             app_id: Some("anima-companion".into()),
             ..Default::default()
-        }, |window, cx| {
+        };
+        if compact {
+            let size = if resident { Size::new(px(46.), px(40.)) } else { Size::new(px(352.), px(390.)) };
+            options.window_bounds = Some(WindowBounds::Windowed(Bounds::new(point(px(0.), px(0.)), size)));
+            options.titlebar = None;
+            options.window_background = WindowBackgroundAppearance::Transparent;
+            options.kind = WindowKind::LayerShell(LayerShellOptions {
+                namespace: "anima-companion".into(), layer: Layer::Top,
+                anchor: Anchor::BOTTOM | Anchor::RIGHT,
+                margin: Some((px(0.), px(18.), px(if resident { 22. } else { 70. }), px(0.))),
+                keyboard_interactivity: KeyboardInteractivity::OnDemand,
+                ..Default::default()
+            });
+        }
+        if let Err(error) = cx.open_window(options, move |window, cx| {
             let focus = cx.focus_handle();
-            focus.focus(window, cx);
+            if !resident { focus.focus(window, cx); }
             cx.new(|cx| {
                 cx.on_focus(&focus, window, |_, _, cx| cx.notify()).detach();
                 cx.on_blur(&focus, window, |_, _, cx| cx.notify()).detach();
                 cx.observe_window_activation(window, |_, _, cx| cx.notify()).detach();
-                Chat { focus, input: String::new(), selection: 0..0, marked: None, messages: crate::cognition::history(), busy: false, error: String::new() }
+                let mut messages = crate::cognition::history();
+                if let Some(topic) = topic_key.as_deref().and_then(|key| crate::initiative::current(Some(key))) {
+                    messages.push(json!({"role":"assistant","content":topic.detail}));
+                }
+                if resident {
+                    cx.spawn(async move |this, cx| {
+                        loop {
+                            cx.background_executor().timer(std::time::Duration::from_secs(30)).await;
+                            if this.update(cx, |_, cx| cx.notify()).is_err() { break; }
+                        }
+                    }).detach();
+                }
+                Chat { compact, resident, collapsed: resident, topic_key, focus, input: String::new(), selection: 0..0, marked: None, messages, busy: false, error: String::new() }
             })
         }) {
             eprintln!("Anima: {error}");

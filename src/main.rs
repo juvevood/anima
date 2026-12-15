@@ -1,5 +1,6 @@
 mod actions;
 mod affection;
+mod initiative;
 mod bus;
 mod cognition;
 mod companion;
@@ -12,7 +13,16 @@ use std::{env, process::{Command, ExitCode}};
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        Some("companion-ui") => companion::open(),
+        Some("companion-ui") => companion::open(args.get(1).cloned(), false, false),
+        Some("reply") => companion::open(args.get(1).cloned(), true, false),
+        Some("presence") if initiative::enabled("desktop_presence") => companion::open(None, true, true),
+        Some("presence") => {}
+        Some("initiative") => {
+            let preview = initiative::current(None).map(|topic| serde_json::json!({
+                "source":topic.source, "question":topic.question
+            }));
+            println!("{}", serde_json::json!({"candidate":preview}));
+        },
         Some("context") => println!("{}", serde_json::to_string_pretty(&cognition::recent_context()).unwrap_or_default()),
         Some("diagnose") if args.len() >= 2 => match actions::service_report(&args[1], args.get(2).is_some_and(|v| v == "--user")) {
             Ok(report) => println!("{report}"),
@@ -24,21 +34,24 @@ fn main() -> ExitCode {
             Err(error) => { eprintln!("{error}"); return ExitCode::FAILURE; }
         },
         Some("daemon") => monitor::run(),
-        Some("event-popup") if args.len() >= 6 => {
+        Some("event-popup" | "topic-popup") if args.len() >= 6 => {
             monitor::remember("emotion", &args[2]);
-            let body = cognition::notification_body(&args[1], &args[4]);
+            let body = if args[0] == "topic-popup" {
+                args[4].clone()
+            } else { cognition::notification_body(&args[1], &args[4]) };
             return ExitCode::from(notification::show_card(&args[2], &args[3], &body, &args[5], 18000, args[6..].to_vec()) as u8);
         },
         Some("companion") if args.len() >= 5 => return ExitCode::from(notification::show_card(&args[1], &args[2], &args[3], &args[4], 18000, args[5..].to_vec()) as u8),
         Some("run") if args.len() > 1 => {
             let source = if env::var_os("ZED_WORKTREE_ROOT").is_some() { "Zed" } else { "终端" };
-            monitor::remember("task-started", &format!("{source} · {}", args[1]));
+            let label = crate::initiative::task_name(&args[1]);
+            monitor::remember("task-started", &format!("{source} · {label}"));
             let started = std::time::Instant::now();
             let status = match Command::new(&args[1]).args(&args[2..]).status() {
                 Ok(status) => status,
                 Err(error) => { eprintln!("{error}"); return ExitCode::FAILURE; }
             };
-            let task = format!("{source} · {} · 耗时 {} 秒", args[1], started.elapsed().as_secs());
+            let task = format!("{source} · {label} · 耗时 {} 秒", started.elapsed().as_secs());
             let (kind, mood, title, body) = if status.success() {
                 ("done", "joy", "做到了！", "任务顺利结束啦。辛苦了。")
             } else {
@@ -108,14 +121,16 @@ fn main() -> ExitCode {
         Some("task-result") if args.len() == 4 => {
             let status = args[2].parse::<i32>().unwrap_or(1);
             let seconds = args[3].parse::<u64>().unwrap_or(0);
-            let task = format!("{} · 耗时 {seconds} 秒", args[1]);
+            let task = format!("{} · 耗时 {seconds} 秒", initiative::task_name(&args[1]));
             let (kind, mood, title, body) = if status == 0 {
                 ("done", "joy", "做到了！", "任务顺利结束啦，辛苦了。")
             } else {
                 ("failed", "care", "慢慢来", "任务遇到了一点困难，我们可以再试一次。")
             };
             monitor::remember(kind, &task);
-            notification::show(mood, title, body, &format!("{task}，退出状态 {status}"));
+            if seconds >= 3 {
+                notification::show(mood, title, body, &format!("{task}，退出状态 {status}"));
+            }
         },
         Some("review") => notification::show("joy", "今天的共同记忆", &monitor::review(), "本地任务记录"),
         Some("failed") if args.len() > 1 => {

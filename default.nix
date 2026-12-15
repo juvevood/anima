@@ -22,7 +22,10 @@ in {
       words=(''${(z)1})
       case "$words[1]:$words[2]" in
         cargo:build|cargo:test|cargo:check|cargo:clippy|nix:build|nix:develop|nixos-rebuild:*|home-manager:switch|home-manager:build|make:*|cmake:--build|pytest:*|npm:test|npm:run|pnpm:test|pnpm:run|bun:test|bun:run|go:build|go:test|mvn:*|gradle:*)
-          _anima_task="$words[1] $words[2]"
+          case "$words[1]" in
+            make|pytest|mvn|gradle|nixos-rebuild) _anima_task="$words[1]" ;;
+            *) _anima_task="$words[1] $words[2]" ;;
+          esac
           ;;
       esac
       return 0
@@ -31,9 +34,7 @@ in {
       local task_exit_code=$?
       if [[ -n "$_anima_task" ]]; then
         local elapsed=$((SECONDS - _anima_started))
-        if (( elapsed >= 3 )); then
-          "${anima}/bin/anima" task-result "$_anima_task" "$task_exit_code" "$elapsed" </dev/null >/dev/null 2>&1 &!
-        fi
+        "${anima}/bin/anima" task-result "$_anima_task" "$task_exit_code" "$elapsed" </dev/null >/dev/null 2>&1 &!
         _anima_task=""
       fi
       return 0
@@ -62,6 +63,19 @@ in {
     Exec=${anima}/bin/anima notifications
     SystemdService=anima-notifications.service
   '';
+  systemd.user.services.anima-presence = {
+    Unit = {
+      Description = "Anima desktop pulse";
+      PartOf = ["graphical-session.target"];
+      After = ["graphical-session.target"];
+    };
+    Service = {
+      ExecStart = "${anima}/bin/anima presence";
+      Restart = "on-failure";
+      RestartSec = 5;
+    };
+    Install.WantedBy = ["graphical-session.target"];
+  };
   systemd.user.services.anima = {
     Unit = {
       Description = "Anima desktop companion";

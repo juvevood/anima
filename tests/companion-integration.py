@@ -65,3 +65,35 @@ with tempfile.TemporaryDirectory(prefix='anima-companion-test-') as directory:
         history = json.loads((state / 'conversation.json').read_text())
         assert history[-1]['content'] == '我在，慢慢说。'
     print('PASS context aggregation, memory privacy gates, preferences, lover prompt, chat persistence')
+
+    def invoke(*args):
+        return subprocess.check_output([binary, *args], env=env, text=True, timeout=10)
+
+    def preview():
+        return json.loads(invoke('initiative'))['candidate']
+
+    def seed(entries):
+        now = datetime.datetime.now().astimezone()
+        rows = [dict(time=(now - datetime.timedelta(minutes=age)).isoformat(), kind=kind, text=text)
+                for age, kind, text in entries]
+        (state / 'memory.jsonl').write_text(''.join(json.dumps(row)+'\n' for row in rows))
+
+    seed([(35, 'failed', 'PRIVATE_JOB · 耗时 2 秒'),
+          (25, 'failed', 'PRIVATE_JOB · 耗时 1 秒'),
+          (10, 'done', 'PRIVATE_JOB · 耗时 9 秒')])
+    assert json.loads(invoke('context'))['phase'] == 'completed'
+    candidate = preview()
+    assert candidate['source'] == 'task' and '2 次，这次成功' in candidate['question']
+    assert 'PRIVATE_JOB' not in candidate['question']
+    assert preview() == candidate
+    invoke('task-result', 'PRIVATE_JOB', '1', '1')
+    assert preview() is None
+    assert json.loads(invoke('context'))['phase'] == 'recovering'
+    invoke('task-result', 'PRIVATE_JOB', '0', '1')
+    assert json.loads(invoke('context'))['phase'] == 'completed'
+    seed([(120, 'goal', 'PRIVATE_GOAL')])
+    assert preview()['source'] == 'goal'
+    assert 'PRIVATE_GOAL' not in preview()['question']
+    invoke('goal', 'done', 'PRIVATE_GOAL')
+    assert preview() is None
+    print('PASS initiative preview, retry recovery, silent short tasks, goal completion')

@@ -79,6 +79,22 @@ impl TextBlock {
     }
 }
 
+pub fn pulse(accent: Rgba) -> impl IntoElement {
+    breathing_pulse(accent, 1.)
+}
+
+fn breathing_pulse(accent: Rgba, strength: f32) -> impl IntoElement {
+    canvas(|_, _, _| (), move |bounds, _, window, _| {
+        let amplitude = 0.48 + strength * 0.52;
+        let mut stroke = gpui::PathBuilder::stroke(px(1.45 + strength * 0.55));
+        stroke.move_to(bounds.origin + point(px(1.), px(9.)));
+        for (left, top) in [(5., 9.), (7., 3.), (11., 15.), (13., 6.), (15., 9.), (20., 9.)] {
+            stroke.line_to(bounds.origin + point(px(left), px(9. + (top - 9.) * amplitude)));
+        }
+        if let Ok(path) = stroke.build() { window.paint_path(path, accent.opacity(0.65 + strength * 0.35)); }
+    }).w(px(21.)).h(px(18.)).flex_none()
+}
+
 fn chart(reason: &str, accent: Rgba) -> impl IntoElement {
     let mut charts = div().flex().flex_col().gap_2();
     for line in reason.lines() {
@@ -116,6 +132,7 @@ struct Card {
 fn smooth(value: f32) -> f32 {
     // Invert the x coordinate of cubic-bezier(0.37, 0, 0.22, 1).
     let x = value.clamp(0., 1.);
+    if x == 0. || x == 1. { return x; }
     let (mut low, mut high) = (0., 1.);
     for _ in 0..14 {
         let t = (low + high) / 2.;
@@ -154,6 +171,11 @@ pub(crate) fn theme() -> (u32, u32) {
 impl Card {
     fn close(&mut self, code: i32, cx: &mut Context<Self>) {
         if self.closing.is_some() { return; }
+        if code == 10 {
+            if let Ok(key) = std::env::var("ANIMA_TOPIC") {
+                crate::companion::launch((!key.is_empty()).then_some(key));
+            }
+        }
         self.result.store(code, Ordering::Relaxed);
         self.closing = Some(Instant::now());
         cx.notify();
@@ -163,19 +185,19 @@ impl Card {
         }).detach();
     }
 
-    fn values(&self, delay: f32, low: f32, peak: f32, end: f32) -> f32 {
-        let elapsed = self.start.elapsed().as_secs_f32() + delay;
-        let (phase, rise, hold) = if self.settled {
-            ((elapsed / 1.4).clamp(0., 1.), 0.45, 0.45)
+    fn breath(elapsed: f32, cycle: f32, settled: bool) -> f32 {
+        let (phase, rise, hold) = if settled {
+            ((elapsed / cycle).clamp(0., 1.), 0.45, 0.45)
         } else {
-            ((elapsed / self.cycle).rem_euclid(1.), 0.33, 0.42)
+            ((elapsed / cycle).rem_euclid(1.), 0.33, 0.42)
         };
         if phase < rise {
-            low + (peak - low) * smooth(phase / rise)
+            smooth(phase / rise)
         } else if phase < hold {
-            peak
+            1.
         } else {
-            peak + (end - peak) * smooth((phase - hold) / (1. - hold))
+            let end = if settled { 0.42 } else { 0. };
+            1. - (1. - end) * smooth((phase - hold) / (1. - hold))
         }
     }
 
@@ -222,20 +244,16 @@ impl Render for Card {
             window.on_next_frame(move |window, _| window.resize(Size::new(px(WIDTH + 16.), px(height))));
         }
         let accent = rgb(self.accent);
-        let (rim, halo, shift) = if self.settled {
-            (self.values(0., 0.35, 1., 0.62),
-             self.values(0., 0.06, 0.48, 0.18),
-             self.values(0., -4., 4., 0.))
-        } else {
-            (self.values(0., 0.12, 1., 0.12),
-             self.values(0.20, 0.04, 0.48, 0.04),
-             self.values(0.35, -6., 6., -6.))
-        };
-        let entrance = smooth(self.start.elapsed().as_secs_f32() / 0.24);
+        let elapsed = self.start.elapsed().as_secs_f32();
+        let strength = Self::breath(elapsed, self.cycle, self.settled);
+        let rim = if self.settled { 0.35 + 0.65 * strength } else { 0.12 + 0.88 * strength };
+        let halo = 0.04 + 0.44 * strength;
+        let shift = 12. * strength - 6.;
+        let entrance = smooth(elapsed / 0.24);
         let opacity = self.closing.map_or(entrance, |start| 1. - smooth(start.elapsed().as_secs_f32() / 0.18));
         let foreground = rgb(self.foreground);
         let muted = rgb(self.background).blend(foreground.opacity(0.68));
-        if !self.settled || self.start.elapsed() < Duration::from_millis(1400) || self.closing.is_some()
+        if !self.settled || elapsed < self.cycle || self.closing.is_some()
             || self.reason_since.elapsed() < Duration::from_millis(220) {
             window.request_animation_frame();
         }
@@ -279,10 +297,17 @@ impl Render for Card {
                         .px(px(PADDING_X)).py(px(PADDING_Y)).flex().flex_col()
                         .child(
                             div().h(px(HEADER_HEIGHT)).flex_none().flex().items_center().gap(px(7.))
-                                .child(div().w(px(2.)).h(px(14.)).rounded_full()
-                                    .flex_none().bg(accent.opacity(0.45 + rim * 0.55)))
+                                .child(div().id("talk").cursor_pointer().child(breathing_pulse(accent, strength))
+                                    .on_click(cx.listener(|card, _, _, cx| {
+                                        if std::env::var_os("ANIMA_TOPIC").is_some() {
+                                            card.close(10, cx);
+                                        } else {
+                                            crate::companion::launch(None);
+                                            card.close(0, cx);
+                                        }
+                                    })))
                                 .child(div().flex_1().min_w_0().text_size(px(14.))
-                                    .font_weight(FontWeight::BOLD).text_color(foreground)
+                                    .font_weight(FontWeight::BOLD).text_color(accent)
                                     .text_ellipsis().child(self.title.clone()))
                                 .child(div().flex_none().text_size(px(12.))
                                     .text_color(foreground.opacity(0.62))
@@ -407,4 +432,22 @@ pub fn show_card(mood: &str, title: &str, body: &str, reason: &str, timeout: u64
 
 pub fn show(mood: &str, title: &str, body: &str, source: &str) {
     show_card(mood, title, body, source, 18000, Vec::new());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Card;
+
+    #[test]
+    fn pulse_and_rim_share_a_bounded_cycle() {
+        for cycle in [2.4, 3.6, 3.8, 4.2, 5.] {
+            assert_eq!(Card::breath(0., cycle, false), 0.);
+            assert_eq!(Card::breath(cycle * 0.4, cycle, false), 1.);
+            assert_eq!(Card::breath(cycle, cycle, false), 0.);
+            for step in 0..200 {
+                assert!((0.0..=1.0).contains(&Card::breath(step as f32 * 0.05, cycle, false)));
+            }
+        }
+        assert_eq!(Card::breath(1.4, 1.4, true), Card::breath(10., 1.4, true));
+    }
 }

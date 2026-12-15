@@ -207,7 +207,9 @@ struct Notice {
     created: Instant,
     model_checked: bool,
     not_before: Instant,
-    advice: Option<std::sync::mpsc::Receiver<bool>>,
+    advice: Option<std::sync::mpsc::Receiver<crate::cognition::Advice>>,
+    choice: Option<String>,
+    recovered_from: Option<&'static str>,
 }
 
 impl Notice {
@@ -232,7 +234,7 @@ fn recent_dismissals() -> usize {
     }).count()
 }
 
-fn notify(notice: &Notice) -> Option<Child> {
+fn notify(notice: &Notice, topic: Option<&str>) -> Option<Child> {
     remember("notice", notice.title);
     remember("companion-contact", notice.kind);
     crate::actions::scheduled_automations(&Local::now(), Some(notice.kind));
@@ -247,14 +249,16 @@ fn notify(notice: &Notice) -> Option<Child> {
             }
         }
     }
-    Command::new(std::env::current_exe().ok()?)
-        .args(["event-popup", notice.kind, notice.mood, notice.title, &body, &notice.reason])
+    let mut command = Command::new(std::env::current_exe().ok()?);
+    if notice.kind == "affection" { command.env("ANIMA_TOPIC", topic.unwrap_or("")); }
+    command
+        .args([if topic.is_some() { "topic-popup" } else { "event-popup" }, notice.kind, notice.mood, notice.title, &body, &notice.reason])
         .args(&notice.actions).spawn().map_err(|e| eprintln!("Anima: {e}")).ok()
 }
 
 fn notice(mood: &'static str, title: &'static str, body: impl Into<String>, reason: impl Into<String>, kind: &'static str, actions: Vec<&'static str>) -> Notice {
     remember("system-event", kind);
-    Notice { mood, title, body: body.into(), reason: reason.into(), actions, kind, created: Instant::now(), model_checked: false, not_before: Instant::now(), advice: None }
+    Notice { mood, title, body: body.into(), reason: reason.into(), actions, kind, created: Instant::now(), model_checked: false, not_before: Instant::now(), advice: None, choice: None, recovered_from: None }
 }
 
 fn trend(samples: &VecDeque<f32>) -> String {
@@ -427,6 +431,8 @@ pub fn run() {
     let mut last_sample = Instant::now();
     let mut pending = VecDeque::new();
     let mut window: Option<(Notice, Child)> = None;
+    let mut topic_source = None;
+    let mut extra_pause = crate::initiative::pacing(&memories());
     let mut temperatures = VecDeque::new();
     let mut loads = VecDeque::new();
     let mut greeted: HashSet<String> = memories().iter().filter(|e| e["kind"] == "greeting")
@@ -439,6 +445,7 @@ pub fn run() {
     let mut last_discretionary: Option<Instant> = None;
     let mut last_learning_refresh = Instant::now();
     let mut last_contact = Instant::now();
+    let mut last_notice = last_contact;
     let mut affection_snooze_until: Option<Instant> = None;
     let mut affection_day = String::new();
     let mut affection_count = 0;
@@ -451,6 +458,7 @@ pub fn run() {
         let today = clock.format("%Y-%m-%d").to_string();
         let now = Instant::now();
         if affection_day != today {
+            crate::initiative::consolidate(clock);
             affection_day = today.clone();
             affection_count = memories().iter().filter(|entry| entry["kind"] == "companion-contact"
                 && entry["text"] == "affection"
@@ -461,6 +469,7 @@ pub fn run() {
             if focus_target == preferred_focus { focus_target = updated; }
             preferred_focus = updated;
             dismissals = recent_dismissals();
+            extra_pause = crate::initiative::pacing(&memories());
             if let Some(time) = memories().iter().rev()
                 .filter(|entry| entry["kind"] == "companion-contact" && entry["text"] == "chat")
                 .find_map(|entry| entry["time"].as_str().and_then(|time| chrono::DateTime::parse_from_rfc3339(time).ok())) {
@@ -505,6 +514,7 @@ pub fn run() {
                 focus_batch += interval;
                 if focus_batch >= 60 {
                     remember("focus", &focus_batch.to_string());
+                    thread::spawn(crate::initiative::sample);
                     focus_batch = 0;
                 }
             }
@@ -533,7 +543,8 @@ pub fn run() {
         }
 
         let (interval_seconds, daily_limit) = crate::cognition::affection_pacing();
-        if !pending.iter().any(|event| event.kind == "affection") {
+        let interval_seconds = interval_seconds + if crate::cognition::learning_enabled() { extra_pause } else { 0 };
+        let affection_allowed = {
             let name = crate::cognition::greeting_name();
             let moment = crate::affection::Moment {
                 active, companion_mode: crate::cognition::interaction_mode() == "companion",
@@ -542,14 +553,18 @@ pub fn run() {
                     || affection_snooze_until.is_some_and(|until| now < until),
                 focused_seconds: active_seconds,
                 since_contact: now.saturating_duration_since(last_contact).as_secs(),
+                since_notice: now.saturating_duration_since(last_notice).as_secs(),
                 interval_seconds, sent_today: affection_count, daily_limit, dismissals,
                 hour: clock.hour(), name: &name,
             };
-            if let Some(body) = crate::affection::invitation(&moment) {
-                pending.push_back(notice("care", "轻轻陪你一下", body,
-                    "你启用了主动陪伴。距上次关怀已达到配置间隔，本条不需要回复。", "affection", vec!["聊一会儿", "安静陪我"]));
+            if !pending.iter().any(|event| event.kind == "affection") {
+                if let Some(body) = crate::affection::invitation(&moment) {
+                    pending.push_back(notice("care", "轻轻陪你一下", body,
+                        "你启用了主动陪伴。距上次关怀已达到配置间隔，本条不需要回复。", "affection", vec!["聊一会儿", "安静陪我"]));
+                }
             }
-        }
+            crate::affection::eligible(&moment)
+        };
 
         let total = system.total_memory();
         let percent = if total > 0 { 100 * system.available_memory() / total } else { 100 };
@@ -558,7 +573,7 @@ pub fn run() {
             pending.push_back(notice("alert", "我的记忆空间有点紧张", "可用内存不多啦，先保存一下工作吧。", format!("可用内存 {percent}%（提醒阈值 15%）。"), "memory", vec!["稍后提醒"]));
         } else if percent >= 20 && memory_high {
             memory_high = false;
-            pending.push_back(notice("joy", "呼，轻松多啦", "内存压力缓解了，我们可以继续安心工作。", format!("可用内存恢复到 {percent}%。"), "recovery", vec![]));
+            pending.push_back(Notice { recovered_from: Some("memory"), ..notice("joy", "呼，轻松多啦", "内存压力缓解了，我们可以继续安心工作。", format!("可用内存恢复到 {percent}%。"), "recovery", vec![]) });
         }
 
         let temperature = components.iter().filter(|c| {
@@ -579,7 +594,7 @@ pub fn run() {
                 format!("连续 3 次采样达到 85°C。\n温度趋势 {}\nCPU 趋势 {}", trend(&temperatures), trend(&loads)), "heat", vec!["稍后提醒"]));
         } else if temperature > 0. && temperature < 75. && hot {
             hot = false;
-            pending.push_back(notice("joy", "终于凉快下来了", "温度恢复了，谢谢你照顾我。", format!("温度 {temperature:.0}°C。"), "recovery", vec![]));
+            pending.push_back(Notice { recovered_from: Some("heat"), ..notice("joy", "终于凉快下来了", "温度恢复了，谢谢你照顾我。", format!("温度 {temperature:.0}°C。"), "recovery", vec![]) });
         }
 
         if usage > 85. { cpu_high += 1; } else { cpu_high = 0; cpu_reported = false; }
@@ -603,6 +618,12 @@ pub fn run() {
             if let Ok(Some(status)) = child.try_wait() {
                 let code = status.code().unwrap_or(2);
                 remember("feedback", &format!("{}:{code}", event.kind));
+                if event.kind == "affection" {
+                    if let Some(source) = topic_source.take() {
+                        if matches!(code, 2 | 10 | 11) { remember("topic-feedback", &format!("{source}:{code}")); }
+                    }
+                    extra_pause = crate::initiative::pacing(&memories());
+                }
                 dismissals = recent_dismissals();
                 if event.kind == "break" {
                     preferred_focus = crate::cognition::focus_seconds(crate::memory::focus_preference());
@@ -618,7 +639,6 @@ pub fn run() {
                     ("greeting", 10) => pending.push_back(notice("joy", "昨日回顾", review_day(clock.date_naive().pred_opt().unwrap()), "本地任务记忆。", "review", vec![])),
                     ("return", 10) => pending.push_back(notice("calm", "刚才进行到这里", review(), "根据本地任务记忆整理最近完成事项。", "review", vec![])),
                     ("return", 11) => { rest_until = Some(now + Duration::from_secs(300)); active_seconds = 0; },
-                    ("affection", 10) => { let _ = Command::new(std::env::current_exe().unwrap()).arg("companion-ui").spawn(); },
                     ("affection", 11) => { affection_snooze_until = Some(now + Duration::from_secs(3600)); },
                     _ => {}
                 }
@@ -636,15 +656,16 @@ pub fn run() {
         pending.retain(|event| {
             let relevant = match event.kind {
                 "heat" => hot,
+                "recovery" => now.saturating_duration_since(event.created) < Duration::from_secs(300)
+                    && match event.recovered_from {
+                        Some("heat") => !hot,
+                        Some("memory") => !memory_high,
+                        _ => true,
+                    },
                 "memory" => memory_high,
                 "cpu" => cpu_high >= 6,
                 "break" => idle_seconds < 300 && rest_until.is_none(),
-                "affection" => crate::cognition::reminders_enabled()
-                    && crate::cognition::interaction_mode() == "companion"
-                    && affection_count < daily_limit
-                    && now.saturating_duration_since(last_contact).as_secs() >= interval_seconds
-                    && !affection_snooze_until.is_some_and(|until| now < until)
-                    && dismissals < 3,
+                "affection" => affection_allowed,
                 _ => true,
             };
             relevant && (!event.discretionary() || now.saturating_duration_since(event.created) < Duration::from_secs(1800))
@@ -652,11 +673,21 @@ pub fn run() {
         for event in &mut pending {
             if let Some(receiver) = &event.advice {
                 match receiver.try_recv() {
-                    Ok(defer) => {
+                    Ok(advice) => {
                         event.advice = None;
-                        if defer {
-                            event.not_before = now + Duration::from_secs(120);
-                            remember("decision", &format!("{}:model-defer", event.kind));
+                        match advice {
+                            crate::cognition::Advice::Show => {}
+                            crate::cognition::Advice::Pick(key) => event.choice = Some(key),
+                            crate::cognition::Advice::Skip => {
+                                let until = now + Duration::from_secs(900);
+                                affection_snooze_until = Some(until);
+                                event.not_before = until;
+                                remember("decision", "affection:model-skip");
+                            }
+                            crate::cognition::Advice::Wait => {
+                                event.not_before = now + Duration::from_secs(120);
+                                remember("decision", &format!("{}:model-defer", event.kind));
+                            }
                         }
                     }
                     Err(std::sync::mpsc::TryRecvError::Disconnected) => { event.advice = None; }
@@ -690,10 +721,29 @@ pub fn run() {
                     thread::spawn(move || {
                         let _ = sender.send(crate::cognition::model_decision(kind, hour, focus, dismissals));
                     });
-                } else if let Some(event) = pending.remove(index) {
-                    if let Some(child) = notify(&event) {
+                } else if let Some(mut event) = pending.remove(index) {
+                    let mut topic_key = None;
+                    if event.kind == "affection" {
+                        let topics = crate::initiative::ranked(None);
+                        let index = topics.iter().position(|topic| Some(&topic.key) == event.choice.as_ref()).unwrap_or(0);
+                        if let Some(topic) = topics.into_iter().nth(index) {
+                            topic_source = Some(topic.source);
+                            event.body = topic.question;
+                            event.reason = match topic.source {
+                                "task" => "来自最近的本地任务结果或昨天未跟进的失败记录。",
+                                "activity" => "来自最近半小时的应用类别变化。",
+                                "goal" => "来自你明确保存、尚未标记完成的目标。",
+                                _ => "来自今天的桌面活跃时间，不代表实际工作时间。",
+                            }.into();
+                            event.actions[0] = "接着聊";
+                            topic_key = Some(topic.key);
+                        }
+                    }
+                    if let Some(child) = notify(&event, topic_key.as_deref()) {
+                        if let Some(key) = &topic_key { remember("initiative", key); }
                         if event.kind == "affection" { affection_count += 1; }
-                        last_contact = now;
+                        last_notice = now;
+                        if crate::affection::resets_contact(event.kind) { last_contact = now; }
                         if event.discretionary() { last_discretionary = Some(now); }
                         remember("decision", &format!("{}:show", event.kind));
                         window = Some((event, child));
