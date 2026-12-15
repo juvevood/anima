@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const WIDTH: f32 = 320.;
+pub(crate) const WIDTH: f32 = 320.;
 const PADDING_X: f32 = 10.;
 const PADDING_Y: f32 = 7.;
 const RIM_WIDTH: f32 = 1.;

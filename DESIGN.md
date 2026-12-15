@@ -78,7 +78,7 @@ Coverage is 100% (12 implemented, zero partial, 12 total).
 
 | Capability | Status | Implementation |
 | --- | --- | --- |
-| Temperature | Implemented | sysinfo sensors, alert after three consecutive readings at 85°C, recovery below 75°C |
+| Temperature | Implemented | sysinfo sensors, alert after three continuous minutes at or above 85°C, report recovery below 75°C only after an alert |
 | Memory | Implemented | Alert at 15% available or less, recovery at 20% |
 | CPU | Implemented | Alert after six consecutive readings above 85%, identify the highest-usage process |
 | Disk | Implemented | Check common filesystems every 30 seconds, alerts at 10% and 5% free, recovery at 15% |
@@ -408,9 +408,9 @@ Scheduled rules execute when the desktop is active and the minute matches. Event
 
 ### Proactive reminder decisions
 
-Local decisions are enabled by default. Resource alerts take precedence, followed by breaks, schedules and requested reviews ahead of ordinary care. Ordinary care waits during idle periods, quiet hours, breaks or when focus time has reached half the configured goal. Ordinary care reminders are spaced at least two minutes apart. If three of the latest eight responses within 24 hours are dismissals, the interval increases to ten minutes. Ordinary care expires after 30 minutes in the queue. Recovered resource alerts are also removed.
+Urgent alerts, breaks, scheduled reminders and requested reviews take priority over companionship. One due invitation survives temporary blocks and the normal 30-minute queue expiry. After 25 active minutes, focus adds ten minutes to the configured interval. Returns and reviews only start a five-minute buffer. Chats and full greetings restart the interval. Run `anima schedule-status` to inspect the queue, reason and timestamp.
 
-Set model_decisions to true in the `persona` section of `config.json` to use the existing LLM interface for timing ordinary care. The model receives only event category, local hour, focus minutes and recent dismissal count. Each reminder can be evaluated once and postponed by two minutes. Requests run in the background, with local rules as a fallback. Resource alerts and break reminders retain local priority. Decisions are stored in local memory and can be queried with `anima memory decision`.
+With `model_decisions` enabled, the background planner evaluates companionship at most once every 15 minutes during eligible activity. Sharing settings limit context and topic candidates. The model may select a topic, defer two minutes or pause for 15 minutes. Local checks and topic validation still run before delivery, and local rules remain available on model failure.
 
 ### Personalized learning
 

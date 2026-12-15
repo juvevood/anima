@@ -97,3 +97,36 @@ with tempfile.TemporaryDirectory(prefix='anima-companion-test-') as directory:
     invoke('goal', 'done', 'PRIVATE_GOAL')
     assert preview() is None
     print('PASS initiative preview, retry recovery, silent short tasks, goal completion')
+
+    def scheduler(entries):
+        seed(entries)
+        status = state / 'schedule.json'
+        status.unlink(missing_ok=True)
+        settings = {'persona':dict(interaction_mode='companion', quiet_start=23, quiet_end=7,
+                                   model_decisions=False, daily_memory=False)}
+        (config / 'config.json').write_text(json.dumps(settings))
+        bus = 'unix:path=' + str(root / 'absent-bus')
+        isolated = dict(env, WAYLAND_DISPLAY=str(root / 'absent'), ANIMA_MUTE='1',
+                        DBUS_SESSION_BUS_ADDRESS=bus, DBUS_SYSTEM_BUS_ADDRESS=bus,
+                        XDG_RUNTIME_DIR=str(root))
+        isolated.pop('WAYLAND_SOCKET', None)
+        process = subprocess.Popen([binary, 'daemon'], env=isolated, stderr=subprocess.DEVNULL)
+        try:
+            deadline = time.monotonic() + 15
+            while not status.exists():
+                assert process.poll() is None and time.monotonic() < deadline, 'scheduler did not report status'
+                time.sleep(.05)
+            return json.loads(invoke('schedule-status'))
+        finally:
+            process.terminate()
+            process.wait(timeout=5)
+
+    pending = scheduler([(55, 'companion-contact', 'chat'), (1, 'companion-contact', 'return')])
+    assert pending['pending'] and pending['reason'] in ('inactive', 'quiet-hours'), pending
+    assert not pending['stale'] and pending['night_at'] == '22:30'
+    assert 210 <= pending['minimum_wait_seconds'] <= 240, pending
+    paused = scheduler([(55, 'companion-contact', 'affection'), (10, 'feedback', 'affection:11')])
+    assert 2970 <= paused['paused_seconds'] <= 3000, paused
+    recent = scheduler([(1, 'companion-contact', 'chat')])
+    assert not recent['pending'] and 2610 <= recent['minimum_wait_seconds'] <= 2640, recent
+    print('PASS scheduler restart, return conflict, night timing, snooze and recent chat')

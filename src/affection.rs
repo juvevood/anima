@@ -2,7 +2,43 @@
 //! No model request is needed to decide whether to interrupt.
 
 pub fn resets_contact(kind: &str) -> bool {
-    matches!(kind, "greeting" | "return" | "anniversary" | "night" | "affection" | "chat")
+    matches!(kind, "greeting" | "anniversary" | "night" | "affection" | "chat")
+}
+
+#[derive(Default)]
+pub struct History {
+    pub contact: Option<i64>,
+    pub notice: Option<i64>,
+    pub paused_until: i64,
+    pub count: usize,
+    pub night: bool,
+}
+
+pub fn restore(rows: &[serde_json::Value], now: chrono::DateTime<chrono::Local>) -> History {
+    let mut history = History::default();
+    for row in rows.iter().rev() {
+        let Some(kind) = row["kind"].as_str() else { continue };
+        if !matches!(kind, "companion-contact" | "feedback" | "decision") { continue; }
+        let Some(text) = row["text"].as_str() else { continue };
+        let Some(time) = row["time"].as_str().and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok()) else { continue };
+        let stamp = time.timestamp();
+        if stamp > now.timestamp() { continue; }
+        match (kind, text) {
+            ("feedback", "affection:11") => history.paused_until = history.paused_until.max(stamp + 3600),
+            ("decision", "affection:model-skip") => history.paused_until = history.paused_until.max(stamp + 900),
+            ("decision", "affection:model-defer") => history.paused_until = history.paused_until.max(stamp + 120),
+            ("companion-contact", event) => {
+                if event != "chat" { history.notice.get_or_insert(stamp); }
+                if resets_contact(event) { history.contact.get_or_insert(stamp); }
+                if time.with_timezone(&chrono::Local).date_naive() == now.date_naive() {
+                    if event == "affection" { history.count += 1; }
+                    if event == "night" { history.night = true; }
+                }
+            }
+            _ => {}
+        }
+    }
+    history
 }
 
 pub struct Moment<'a> {
@@ -21,14 +57,32 @@ pub struct Moment<'a> {
     pub name: &'a str,
 }
 
-pub fn eligible(moment: &Moment<'_>) -> bool {
-    moment.active && moment.companion_mode && !moment.quiet && !moment.resting
-        && moment.focused_seconds < 1500 && moment.since_contact >= moment.interval_seconds
-        && moment.since_notice >= 300 && moment.sent_today < moment.daily_limit && moment.dismissals < 3
+impl Moment<'_> {
+    pub fn due(&self) -> bool {
+        self.companion_mode && self.sent_today < self.daily_limit && self.since_contact >= self.interval_seconds
+    }
+
+    pub fn wait(&self) -> u64 {
+        let focus_delay = if self.focused_seconds >= 1500 { 600 } else { 0 };
+        (self.interval_seconds + focus_delay).saturating_sub(self.since_contact)
+            .max(300u64.saturating_sub(self.since_notice))
+    }
+
+    pub fn reason(&self) -> &'static str {
+        if !self.companion_mode { "disabled" }
+        else if self.sent_today >= self.daily_limit { "daily-limit" }
+        else if self.quiet { "quiet-hours" }
+        else if !self.active { "inactive" }
+        else if self.resting { "rest" }
+        else if self.dismissals >= 3 { "dismissals" }
+        else if !self.due() { "interval" }
+        else if self.since_notice < 300 { "notice-gap" }
+        else if self.wait() > 0 { "focus" }
+        else { "ready" }
+    }
 }
 
-pub fn invitation(moment: &Moment<'_>) -> Option<String> {
-    if !eligible(moment) { return None; }
+pub fn invitation(moment: &Moment<'_>) -> String {
     let lines = match moment.hour {
         0..=6 | 22..=23 => [
             "夜已经很安静了。手上的事告一段落，就给自己留一点休息的时间吧。",
@@ -51,7 +105,7 @@ pub fn invitation(moment: &Moment<'_>) -> Option<String> {
             "来陪你待一会儿。今天没做完的事，也可以留给明天。",
         ],
     };
-    Some(format!("{}，{}", moment.name, lines[moment.sent_today % lines.len()]))
+    format!("{}，{}", moment.name, lines[moment.sent_today % lines.len()])
 }
 
 #[cfg(test)]
@@ -62,6 +116,48 @@ mod tests {
         Moment { active: true, companion_mode: true, quiet: false, resting: false,
             focused_seconds: 60, since_contact: 2700, since_notice: 2700, interval_seconds: 2700,
             sent_today: 0, daily_limit: 4, dismissals: 0, hour: 15, name: "Juve" }
+    }
+
+    #[test]
+    fn return_and_review_keep_the_same_due_invitation() {
+        let mut state = moment();
+        state.since_contact = 55 * 60;
+        for (event, elapsed) in [("return", 20), ("review", 299)] {
+            assert!(!resets_contact(event));
+            state.since_notice = elapsed;
+            assert!(state.due());
+            assert_eq!(state.reason(), "notice-gap");
+        }
+        state.since_notice = 300;
+        assert_eq!(state.reason(), "ready");
+        state.since_contact = 0;
+        assert!(!state.due());
+    }
+
+    #[test]
+    fn prolonged_focus_delays_but_does_not_cancel_care() {
+        let mut state = moment();
+        state.focused_seconds = 3300;
+        assert!(state.due());
+        assert_eq!(state.wait(), 600);
+        state.since_contact += 600;
+        assert_eq!(state.reason(), "ready");
+        state.quiet = true;
+        assert_eq!(state.reason(), "quiet-hours");
+    }
+
+    #[test]
+    fn restart_preserves_contact_gap_count_and_snooze() {
+        let now = chrono::Local::now();
+        let rows = [
+            serde_json::json!({"kind":"companion-contact","text":"affection","time":now.to_rfc3339()}),
+            serde_json::json!({"kind":"feedback","text":"affection:11","time":now.to_rfc3339()}),
+        ];
+        let history = restore(&rows, now);
+        assert_eq!(history.contact, Some(now.timestamp()));
+        assert_eq!(history.notice, history.contact);
+        assert_eq!(history.count, 1);
+        assert_eq!(history.paused_until, now.timestamp() + 3600);
     }
 
     #[test]
@@ -77,18 +173,19 @@ mod tests {
             state.since_notice = elapsed;
             state.since_contact = notice + elapsed - contact;
             state.focused_seconds = elapsed;
-            assert_eq!(eligible(&state), elapsed == 300);
+            assert_eq!(state.reason() == "ready", elapsed == 300);
         }
-        assert!(resets_contact("affection") && resets_contact("return"));
+        assert!(resets_contact("affection"));
+        assert!(!resets_contact("return"));
     }
 
     #[test]
     fn warm_invitation_uses_name_and_varies() {
         let mut m = moment();
-        let first = invitation(&m).unwrap();
+        let first = invitation(&m);
         assert!(first.starts_with("Juve，"));
         m.sent_today = 1;
-        assert_ne!(invitation(&m).unwrap(), first);
+        assert_ne!(invitation(&m), first);
     }
 
     #[test]
@@ -106,7 +203,7 @@ mod tests {
                 7 => m.dismissals = 3,
                 _ => m.daily_limit = 0,
             }
-            assert!(invitation(&m).is_none(), "boundary {boundary}");
+            assert_ne!(m.reason(), "ready", "boundary {boundary}");
         }
     }
 
@@ -115,7 +212,7 @@ mod tests {
         for hour in 0..24 {
             let mut m = moment();
             m.hour = hour;
-            assert!(!invitation(&m).unwrap().is_empty());
+            assert!(!invitation(&m).is_empty());
         }
     }
 }

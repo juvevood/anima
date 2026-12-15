@@ -14,6 +14,10 @@ fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("companion-ui") => companion::open(args.get(1).cloned(), false),
+        Some("schedule-status") => match monitor::schedule_status() {
+            Ok(status) => println!("{}", serde_json::to_string_pretty(&status).unwrap()),
+            Err(error) => { eprintln!("暂无调度状态，请确认新版后台已启动：{error}"); return ExitCode::FAILURE; }
+        },
         Some("reply") => companion::open(args.get(1).cloned(), true),
         Some("initiative") => {
             let preview = initiative::current(None).map(|topic| serde_json::json!({

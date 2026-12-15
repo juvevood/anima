@@ -420,6 +420,14 @@ pub fn quiet_hours(hour: u32) -> bool {
     }
 }
 
+pub fn night_start() -> u32 {
+    let profile = Profile::load();
+    match (profile.quiet_start, profile.quiet_end) {
+        (Some(start), Some(end)) if start != end => (start * 60 + 1410) % 1440,
+        _ => 23 * 60,
+    }
+}
+
 /// Personalize low-priority messages using only the explicit event category.
 pub fn notification_body(kind: &str, body: &str) -> String {
     let profile = Profile::load();

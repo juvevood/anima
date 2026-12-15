@@ -208,7 +208,6 @@ struct Notice {
     model_checked: bool,
     not_before: Instant,
     advice: Option<std::sync::mpsc::Receiver<crate::cognition::Advice>>,
-    choice: Option<String>,
     recovered_from: Option<&'static str>,
 }
 
@@ -235,9 +234,6 @@ fn recent_dismissals() -> usize {
 }
 
 fn notify(notice: &Notice, topic: Option<&str>) -> Option<Child> {
-    remember("notice", notice.title);
-    remember("companion-contact", notice.kind);
-    crate::actions::scheduled_automations(&Local::now(), Some(notice.kind));
     let mut body = notice.body.clone();
     {
         if let Some(rules) = crate::cognition::config_section("reminders").and_then(|value| value.as_array().cloned()) {
@@ -258,7 +254,7 @@ fn notify(notice: &Notice, topic: Option<&str>) -> Option<Child> {
 
 fn notice(mood: &'static str, title: &'static str, body: impl Into<String>, reason: impl Into<String>, kind: &'static str, actions: Vec<&'static str>) -> Notice {
     remember("system-event", kind);
-    Notice { mood, title, body: body.into(), reason: reason.into(), actions, kind, created: Instant::now(), model_checked: false, not_before: Instant::now(), advice: None, choice: None, recovered_from: None }
+    Notice { mood, title, body: body.into(), reason: reason.into(), actions, kind, created: Instant::now(), model_checked: false, not_before: Instant::now(), advice: None, recovered_from: None }
 }
 
 fn trend(samples: &VecDeque<f32>) -> String {
@@ -410,6 +406,134 @@ fn scheduled_reminders(clock: &chrono::DateTime<Local>, pending: &mut VecDeque<N
     }
 }
 
+#[derive(Default)]
+struct HeatTracker {
+    since: Option<Instant>,
+    last: Option<Instant>,
+    hot: bool,
+    shown: bool,
+}
+
+impl HeatTracker {
+    fn sample(&mut self, now: Instant, temperature: f32) -> Option<&'static str> {
+        let previous = self.last.replace(now);
+        if self.hot {
+            if temperature > 0. && temperature < 75. {
+                self.hot = false;
+                return std::mem::take(&mut self.shown).then_some("recovery");
+            }
+            return None;
+        }
+        if !temperature.is_finite() || temperature < 85. {
+            self.since = None;
+            return None;
+        }
+        if previous.is_some_and(|last| now.duration_since(last) > Duration::from_secs(20)) {
+            self.since = None;
+        }
+        if now.duration_since(*self.since.get_or_insert(now)) < Duration::from_secs(180) {
+            return None;
+        }
+        self.since = None;
+        self.hot = true;
+        Some("heat")
+    }
+}
+
+#[cfg(test)]
+mod heat_tests {
+    use super::*;
+
+    #[test]
+    fn requires_three_continuous_minutes_and_recovers_once() {
+        let start = Instant::now();
+        let mut heat = HeatTracker::default();
+        for seconds in (0..180).step_by(10).chain([179]) {
+            assert_eq!(heat.sample(start + Duration::from_secs(seconds), 85.), None);
+        }
+        assert_eq!(heat.sample(start + Duration::from_secs(180), 85.), Some("heat"));
+        heat.shown = true;
+        for (seconds, value) in [(190, 91.), (200, 75.), (210, 0.)] {
+            assert_eq!(heat.sample(start + Duration::from_secs(seconds), value), None);
+        }
+        assert_eq!(heat.sample(start + Duration::from_secs(220), 74.), Some("recovery"));
+        assert_eq!(heat.sample(start + Duration::from_secs(230), 74.), None);
+    }
+
+    #[test]
+    fn interruptions_reset_timing_and_unsent_alerts_have_no_recovery() {
+        let start = Instant::now();
+        let mut heat = HeatTracker::default();
+        for seconds in (0..180).step_by(10) {
+            assert_eq!(heat.sample(start + Duration::from_secs(seconds), 90.), None);
+        }
+        assert_eq!(heat.sample(start + Duration::from_secs(180), 84.), None);
+        assert_eq!(heat.sample(start + Duration::from_secs(190), 90.), None);
+        for seconds in (400..580).step_by(10) {
+            assert_eq!(heat.sample(start + Duration::from_secs(seconds), 90.), None);
+        }
+        assert_eq!(heat.sample(start + Duration::from_secs(580), 90.), Some("heat"));
+        assert_eq!(heat.sample(start + Duration::from_secs(590), 70.), None);
+    }
+}
+
+#[derive(Default)]
+struct Planner {
+    review: Option<std::sync::mpsc::Receiver<crate::cognition::Advice>>,
+    started: Option<Instant>,
+    choice: Option<String>,
+}
+
+impl Planner {
+    fn poll(&mut self, now: Instant, moment: &crate::affection::Moment, permitted: bool) -> i64 {
+        use crate::cognition::Advice;
+        if !crate::cognition::model_decisions_enabled() || !moment.companion_mode {
+            *self = Self::default();
+            return 0;
+        }
+        let elapsed = self.started.map_or(900, |start| now.duration_since(start).as_secs());
+        if let Some(receiver) = &self.review {
+            let result = receiver.try_recv();
+            if matches!(result, Err(std::sync::mpsc::TryRecvError::Empty)) && elapsed < 20 { return 0; }
+            self.review = None;
+            match result {
+                Ok(Advice::Pick(key)) => self.choice = Some(key),
+                Ok(Advice::Skip) => { remember("decision", "affection:model-skip"); return 900; }
+                Ok(Advice::Wait) => { remember("decision", "affection:model-defer"); return 120; }
+                _ => {}
+            }
+        }
+        if elapsed >= 900 {
+            self.choice = None;
+            if permitted && moment.active && !moment.quiet && !moment.resting && moment.dismissals < 3
+                && moment.sent_today < moment.daily_limit && moment.since_contact >= 900 {
+                let (sender, receiver) = std::sync::mpsc::channel();
+                self.started = Some(now);
+                self.review = Some(receiver);
+                let (hour, focus, dismissals) = (moment.hour, moment.focused_seconds / 60, moment.dismissals);
+                thread::spawn(move || {
+                    let _ = sender.send(crate::cognition::model_decision("affection", hour, focus, dismissals));
+                });
+            }
+        }
+        0
+    }
+}
+
+pub fn schedule_status() -> io::Result<Value> {
+    let path = state_dir()?.join("schedule.json");
+    let mut status: Value = serde_json::from_slice(&fs::read(path)?)?;
+    status["stale"] = json!(Local::now().timestamp() - status["timestamp"].as_i64().unwrap_or(0) > 45);
+    Ok(status)
+}
+
+fn save_schedule(status: Value) -> io::Result<()> {
+    let dir = state_dir()?;
+    let temp = dir.join("schedule.tmp");
+    fs::write(&temp, status.to_string())?;
+    fs::rename(temp, dir.join("schedule.json"))
+}
+
 pub fn run() {
     let activity = activity::start();
     let mut system = System::new();
@@ -418,8 +542,7 @@ pub fn run() {
     let mut health = Health::default();
     let mut health_sample = None;
     let mut memory_high = false;
-    let mut hot = false;
-    let mut hot_samples = 0;
+    let mut heat = HeatTracker::default();
     let mut cpu_high = 0;
     let mut cpu_reported = false;
     let mut active_seconds = 0;
@@ -438,15 +561,18 @@ pub fn run() {
     let mut greeted: HashSet<String> = memories().iter().filter(|e| e["kind"] == "greeting")
         .filter_map(|e| e["text"].as_str().map(str::to_owned)).collect();
     let mut delayed: Vec<(Instant, Notice)> = Vec::new();
-    let mut night_date = String::new();
+    let mut night_sent = false;
     let mut scheduled = HashSet::new();
     let mut rest_until: Option<Instant> = None;
     let mut dismissals = recent_dismissals();
     let mut last_discretionary: Option<Instant> = None;
     let mut last_learning_refresh = Instant::now();
-    let mut last_contact = Instant::now();
-    let mut last_notice = last_contact;
-    let mut affection_snooze_until: Option<Instant> = None;
+    let mut last_contact = Local::now().timestamp();
+    let mut last_notice = 0;
+    let mut affection_snooze_until = 0;
+    let mut memory_revision = None;
+    let mut last_reason = String::new();
+    let mut planner = Planner::default();
     let mut affection_day = String::new();
     let mut affection_count = 0;
 
@@ -457,12 +583,19 @@ pub fn run() {
         let clock = Local::now();
         let today = clock.format("%Y-%m-%d").to_string();
         let now = Instant::now();
-        if affection_day != today {
-            crate::initiative::consolidate(clock);
+        let stamp = clock.timestamp();
+        let revision = state_dir().ok().and_then(|dir| fs::metadata(dir.join("memory.jsonl")).ok())
+            .and_then(|meta| meta.modified().ok());
+        if affection_day != today || revision != memory_revision {
+            if affection_day != today { crate::initiative::consolidate(clock); }
+            memory_revision = revision;
+            let history = crate::affection::restore(&memories(), clock);
+            if let Some(contact) = history.contact { last_contact = contact; }
+            if let Some(notice) = history.notice { last_notice = notice; }
+            affection_snooze_until = affection_snooze_until.max(history.paused_until);
+            night_sent = history.night;
+            affection_count = history.count;
             affection_day = today.clone();
-            affection_count = memories().iter().filter(|entry| entry["kind"] == "companion-contact"
-                && entry["text"] == "affection"
-                && entry["time"].as_str().is_some_and(|time| time.starts_with(&today))).count();
         }
         if now.duration_since(last_learning_refresh) >= Duration::from_secs(300) {
             let updated = crate::cognition::focus_seconds(crate::memory::focus_preference());
@@ -470,12 +603,6 @@ pub fn run() {
             preferred_focus = updated;
             dismissals = recent_dismissals();
             extra_pause = crate::initiative::pacing(&memories());
-            if let Some(time) = memories().iter().rev()
-                .filter(|entry| entry["kind"] == "companion-contact" && entry["text"] == "chat")
-                .find_map(|entry| entry["time"].as_str().and_then(|time| chrono::DateTime::parse_from_rfc3339(time).ok())) {
-                let age = clock.signed_duration_since(time).num_seconds();
-                if (0..300).contains(&age) { last_contact = now; }
-            }
             last_learning_refresh = now;
         }
         let interval = now.duration_since(last_sample).as_secs().min(10);
@@ -533,9 +660,12 @@ pub fn run() {
             active_seconds = 0;
             focus_target = preferred_focus;
         }
-        if active && clock.hour() >= 23 && night_date != today {
-            night_date = today.clone();
-            pending.push_back(notice("night", "夜深了", "今天也很努力。手上的事可以慢慢收尾了。", "本地时间已过 23 点。", "night", vec!["回顾今天"]));
+        let minute = clock.hour() * 60 + clock.minute();
+        let night_start = crate::cognition::night_start();
+        let night_window = (night_start..night_start + 30).contains(&minute)
+            && crate::cognition::reminders_enabled() && !night_sent;
+        if active && night_window && !pending.iter().any(|event| event.kind == "night") {
+            pending.push_back(notice("night", "准备收尾啦", "今天也很努力。手上的事可以慢慢收尾了。", "到了今天的收尾时间。", "night", vec!["回顾今天"]));
         }
         if rest_until.is_some_and(|until| now >= until) {
             rest_until = None;
@@ -544,27 +674,20 @@ pub fn run() {
 
         let (interval_seconds, daily_limit) = crate::cognition::affection_pacing();
         let interval_seconds = interval_seconds + if crate::cognition::learning_enabled() { extra_pause } else { 0 };
-        let affection_allowed = {
-            let name = crate::cognition::greeting_name();
-            let moment = crate::affection::Moment {
-                active, companion_mode: crate::cognition::interaction_mode() == "companion",
-                quiet: crate::cognition::quiet_hours(clock.hour()) || !crate::cognition::reminders_enabled(),
-                resting: rest_until.is_some() || window.is_some()
-                    || affection_snooze_until.is_some_and(|until| now < until),
-                focused_seconds: active_seconds,
-                since_contact: now.saturating_duration_since(last_contact).as_secs(),
-                since_notice: now.saturating_duration_since(last_notice).as_secs(),
-                interval_seconds, sent_today: affection_count, daily_limit, dismissals,
-                hour: clock.hour(), name: &name,
-            };
-            if !pending.iter().any(|event| event.kind == "affection") {
-                if let Some(body) = crate::affection::invitation(&moment) {
-                    pending.push_back(notice("care", "轻轻陪你一下", body,
-                        "你启用了主动陪伴。距上次关怀已达到配置间隔，本条不需要回复。", "affection", vec!["聊一会儿", "安静陪我"]));
-                }
-            }
-            crate::affection::eligible(&moment)
+        let name = crate::cognition::greeting_name();
+        let moment = crate::affection::Moment {
+            active, companion_mode: crate::cognition::interaction_mode() == "companion" && crate::cognition::reminders_enabled(),
+            quiet: crate::cognition::quiet_hours(clock.hour()), resting: rest_until.is_some(),
+            focused_seconds: active_seconds,
+            since_contact: (stamp - last_contact).max(0) as u64,
+            since_notice: (stamp - last_notice).max(0) as u64,
+            interval_seconds, sent_today: affection_count, daily_limit, dismissals,
+            hour: clock.hour(), name: &name,
         };
+        if moment.due() && !pending.iter().any(|event| event.kind == "affection") {
+            pending.push_back(notice("care", "轻轻陪你一下", "",
+                "你启用了主动陪伴。距上次关怀已达到配置间隔，本条不需要回复。", "affection", vec!["聊一会儿", "安静陪我"]));
+        }
 
         let total = system.total_memory();
         let percent = if total > 0 { 100 * system.available_memory() / total } else { 100 };
@@ -587,15 +710,13 @@ pub fn run() {
         }
         loads.push_back(usage);
         if loads.len() > 12 { loads.pop_front(); }
-        if temperature >= 85. { hot_samples += 1; } else { hot_samples = 0; }
-        if hot_samples >= 3 && !hot {
-            hot = true;
-            pending.push_back(notice("alert", "我有点发烫了", format!("当前温度 {temperature:.0}°C，CPU {usage:.0}%。让我歇一会儿吧。"),
-                format!("连续 3 次采样达到 85°C。\n温度趋势 {}\nCPU 趋势 {}", trend(&temperatures), trend(&loads)), "heat", vec!["稍后提醒"]));
-        } else if temperature > 0. && temperature < 75. && hot {
-            hot = false;
-            pending.push_back(Notice { recovered_from: Some("heat"), ..notice("joy", "终于凉快下来了", "温度恢复了，谢谢你照顾我。", format!("温度 {temperature:.0}°C。"), "recovery", vec![]) });
+        match heat.sample(now, temperature) {
+            Some("heat") => pending.push_back(notice("alert", "我有点发烫了", format!("当前温度 {temperature:.0}°C，CPU {usage:.0}%。让我歇一会儿吧。"),
+                format!("连续 3 分钟达到或超过 85°C。\n温度趋势 {}\nCPU 趋势 {}", trend(&temperatures), trend(&loads)), "heat", vec!["稍后提醒"])),
+            Some("recovery") => pending.push_back(Notice { recovered_from: Some("heat"), ..notice("joy", "终于凉快下来了", "温度恢复了，谢谢你照顾我。", format!("温度 {temperature:.0}°C。"), "recovery", vec![]) }),
+            _ => {}
         }
+        let hot = heat.hot;
 
         if usage > 85. { cpu_high += 1; } else { cpu_high = 0; cpu_reported = false; }
         // Two samples are needed to calculate per-process CPU usage.
@@ -639,12 +760,13 @@ pub fn run() {
                     ("greeting", 10) => pending.push_back(notice("joy", "昨日回顾", review_day(clock.date_naive().pred_opt().unwrap()), "本地任务记忆。", "review", vec![])),
                     ("return", 10) => pending.push_back(notice("calm", "刚才进行到这里", review(), "根据本地任务记忆整理最近完成事项。", "review", vec![])),
                     ("return", 11) => { rest_until = Some(now + Duration::from_secs(300)); active_seconds = 0; },
-                    ("affection", 11) => { affection_snooze_until = Some(now + Duration::from_secs(3600)); },
+                    ("affection", 11) => { affection_snooze_until = stamp + 3600; },
                     _ => {}
                 }
                 window = None;
             }
         }
+        if !hot { delayed.retain(|(_, event)| event.kind != "heat"); }
         if let Some(index) = delayed.iter().position(|(when,_)| now >= *when) {
             {
                 let (_, event) = delayed.remove(index);
@@ -658,14 +780,15 @@ pub fn run() {
                 "heat" => hot,
                 "recovery" => now.saturating_duration_since(event.created) < Duration::from_secs(300)
                     && match event.recovered_from {
-                        Some("heat") => !hot,
+                        Some("heat") => !hot && temperature > 0. && temperature < 85.,
                         Some("memory") => !memory_high,
                         _ => true,
                     },
                 "memory" => memory_high,
                 "cpu" => cpu_high >= 6,
                 "break" => idle_seconds < 300 && rest_until.is_none(),
-                "affection" => affection_allowed,
+                "affection" => return moment.due(),
+                "night" => night_window,
                 _ => true,
             };
             relevant && (!event.discretionary() || now.saturating_duration_since(event.created) < Duration::from_secs(1800))
@@ -676,14 +799,7 @@ pub fn run() {
                     Ok(advice) => {
                         event.advice = None;
                         match advice {
-                            crate::cognition::Advice::Show => {}
-                            crate::cognition::Advice::Pick(key) => event.choice = Some(key),
-                            crate::cognition::Advice::Skip => {
-                                let until = now + Duration::from_secs(900);
-                                affection_snooze_until = Some(until);
-                                event.not_before = until;
-                                remember("decision", "affection:model-skip");
-                            }
+                            crate::cognition::Advice::Show | crate::cognition::Advice::Pick(_) | crate::cognition::Advice::Skip => {}
                             crate::cognition::Advice::Wait => {
                                 event.not_before = now + Duration::from_secs(120);
                                 remember("decision", &format!("{}:model-defer", event.kind));
@@ -695,23 +811,41 @@ pub fn run() {
                 }
             }
         }
+        let priority_pending = pending.iter().any(|event| matches!(event.kind, "greeting" | "return" | "night" | "anniversary")
+            && (event.kind == "night" || active_seconds < preferred_focus / 2));
+        let pause = planner.poll(now, &moment, stamp >= affection_snooze_until && window.is_none() && !priority_pending);
+        if pause > 0 { affection_snooze_until = affection_snooze_until.max(stamp + pause); }
+        let mut reason = moment.reason();
+        if reason == "ready" {
+            reason = if stamp < affection_snooze_until { "paused" }
+                else if window.is_some() { "popup" }
+                else if priority_pending { "priority" }
+                else if planner.review.is_some() { "evaluating" }
+                else { "ready" };
+        }
         if window.is_none() {
             let mode = crate::cognition::interaction_mode();
             let gap = Duration::from_secs(if mode == "quiet" { 1800 } else if crate::cognition::learning_enabled() && dismissals >= 3 { 600 } else { 120 });
             let index = pending.iter().position(Notice::urgent).or_else(|| {
                 if !active || mode == "quiet" || crate::cognition::quiet_hours(clock.hour()) { return None; }
                 pending.iter().position(|event| !event.discretionary()).or_else(|| {
-                    if active_seconds >= preferred_focus / 2
-                        || rest_until.is_some()
-                        || last_discretionary.is_some_and(|last| now.duration_since(last) < gap)
-                    { return None; }
-                    pending.iter().position(|event| event.advice.is_none() && now >= event.not_before
-                        && (mode != "work" || matches!(event.kind, "break" | "cpu" | "recovery" | "review")))
+                    if rest_until.is_some() { return None; }
+                    let gap_active = last_discretionary.is_some_and(|last| now.duration_since(last) < gap);
+                    pending.iter().enumerate().filter(|(_, event)| {
+                        if event.kind == "affection" { return reason == "ready"; }
+                        if mode == "work" && !matches!(event.kind, "cpu" | "recovery") { return false; }
+                        !gap_active && event.advice.is_none() && now >= event.not_before
+                            && (event.kind == "night" || active_seconds < preferred_focus / 2)
+                    }).min_by_key(|(_, event)| match event.kind {
+                        "night" | "greeting" | "anniversary" | "return" => 0,
+                        "affection" => 1,
+                        _ => 2,
+                    }).map(|(index, _)| index)
                 })
             });
             if let Some(index) = index {
                 let event = &mut pending[index];
-                if event.discretionary() && !event.model_checked && crate::cognition::model_decisions_enabled() {
+                if event.kind != "affection" && event.discretionary() && !event.model_checked && crate::cognition::model_decisions_enabled() {
                     event.model_checked = true;
                     let (sender, receiver) = std::sync::mpsc::channel();
                     event.advice = Some(receiver);
@@ -724,8 +858,9 @@ pub fn run() {
                 } else if let Some(mut event) = pending.remove(index) {
                     let mut topic_key = None;
                     if event.kind == "affection" {
+                        event.body = crate::affection::invitation(&moment);
                         let topics = crate::initiative::ranked(None);
-                        let index = topics.iter().position(|topic| Some(&topic.key) == event.choice.as_ref()).unwrap_or(0);
+                        let index = topics.iter().position(|topic| Some(&topic.key) == planner.choice.as_ref()).unwrap_or(0);
                         if let Some(topic) = topics.into_iter().nth(index) {
                             topic_source = Some(topic.source);
                             event.body = topic.question;
@@ -740,17 +875,47 @@ pub fn run() {
                         }
                     }
                     if let Some(child) = notify(&event, topic_key.as_deref()) {
+                        if event.kind == "heat" { heat.shown = true; }
                         if let Some(key) = &topic_key { remember("initiative", key); }
-                        if event.kind == "affection" { affection_count += 1; }
-                        last_notice = now;
-                        if crate::affection::resets_contact(event.kind) { last_contact = now; }
+                        remember("notice", event.title);
+                        remember("companion-contact", event.kind);
+                        crate::actions::scheduled_automations(&clock, Some(event.kind));
+                        if event.kind == "affection" { affection_count += 1; reason = "sent"; }
+                        if event.kind == "night" { night_sent = true; }
+                        last_notice = stamp;
+                        if crate::affection::resets_contact(event.kind) {
+                            last_contact = stamp;
+                            planner = Planner::default();
+                            pending.retain(|queued| queued.kind != "affection");
+                        }
                         if event.discretionary() { last_discretionary = Some(now); }
                         remember("decision", &format!("{}:show", event.kind));
                         window = Some((event, child));
+                    } else if event.kind == "affection" {
+                        reason = "spawn-failed";
+                        affection_snooze_until = stamp + 60;
                     }
                 }
             }
         }
+        if reason == "ready" && window.is_some() { reason = "popup"; }
+        if last_reason != reason {
+            remember("schedule-state", reason);
+            last_reason = reason.to_owned();
+        }
+        if let Err(error) = save_schedule(json!({
+            "timestamp":stamp, "updated_at":clock.to_rfc3339(), "reason":reason,
+            "pending":pending.iter().any(|event| event.kind == "affection"),
+            "active":active, "focus_minutes":active_seconds / 60,
+            "sent_today":affection_count, "daily_limit":daily_limit,
+            "interval_minutes":interval_seconds / 60, "dismissals":dismissals,
+            "paused_seconds":(affection_snooze_until - stamp).max(0),
+            "night_at":format!("{:02}:{:02}", night_start / 60, night_start % 60),
+            "evaluating":planner.review.is_some(),
+            "popup":window.as_ref().map(|(event, _)| event.kind),
+            "minimum_wait_seconds":(last_contact + interval_seconds as i64 - stamp)
+                .max(last_notice + 300 - stamp).max(affection_snooze_until - stamp).max(moment.wait() as i64)
+        })) { eprintln!("Anima schedule: {error}"); }
         thread::sleep(Duration::from_secs(10));
     }
 }

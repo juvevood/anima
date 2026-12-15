@@ -110,8 +110,13 @@ impl Render for Chat {
         let input_height = lines.iter().map(|line| line.size(line_height).height).sum::<Pixels>().max(line_height);
         let selection = self.selection.clone();
         let mut messages = div().id("conversation").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap_4();
-        for message in self.messages.iter().skip(if self.compact { self.messages.len().saturating_sub(2) } else { 0 }) {
+        for message in self.messages.iter().skip(if self.compact { self.messages.len().saturating_sub(1) } else { 0 }) {
             let user = message["role"] == "user";
+            if self.compact {
+                messages = messages.child(div().flex_none().w_full().text_size(px(14.)).line_height(px(21.))
+                    .child(message["content"].as_str().unwrap_or("").to_owned()));
+                continue;
+            }
             messages = messages.child(div().w_full().flex().flex_col().gap_1()
                 .child(div().text_size(px(11.)).text_color(if user { muted } else { accent }).child(if user { "你" } else { "Anima" }))
                 .child(div().p_3().rounded_lg().bg(text.opacity(if user { 0.08 } else { 0.03 })).text_size(px(15.)).line_height(px(24.))
@@ -174,10 +179,11 @@ impl Render for Chat {
                             .on_click(cx.listener(|chat, _, _, cx| chat.send_prompt("帮我安排一个合适的休息", cx)))))
             ))
             .child(messages)
-            .when(!self.error.is_empty(), |element| element.child(div().text_color(rgb(0xe8a46e)).text_sm().child(self.error.clone())))
+            .when(!self.error.is_empty(), |element| element.child(div().id("chat-error").max_h(px(40.)).overflow_y_scroll().text_color(rgb(0xe8a46e)).text_sm().child(self.error.clone())))
             .child(div().id("chat-input").rounded_lg().p_3().border_1()
                 .border_color(accent.opacity(if focused { 0.75 } else { 0.3 }))
-                .min_h(px(70.)).track_focus(&self.focus).tab_index(0).cursor(CursorStyle::IBeam)
+                .min_h(px(if self.compact { 40. } else { 70. })).track_focus(&self.focus).tab_index(0).cursor(CursorStyle::IBeam)
+                .when(self.compact, |input| input.flex_none().p_2().max_h(px(66.)).overflow_y_scroll())
                 .on_mouse_down(MouseButton::Left, cx.listener(|chat, _, window, cx| {
                     chat.focus.focus(window, cx);
                     cx.notify();
@@ -224,7 +230,8 @@ pub fn open(topic_key: Option<String>, compact: bool) {
             ..Default::default()
         };
         if compact {
-            let size = Size::new(px(352.), px(390.));
+            use crate::notification::WIDTH;
+            let size = Size::new(px(WIDTH + 24.), px(224.));
             options.window_bounds = Some(WindowBounds::Windowed(Bounds::new(point(px(0.), px(0.)), size)));
             options.titlebar = None;
             options.window_background = WindowBackgroundAppearance::Transparent;
