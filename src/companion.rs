@@ -20,6 +20,10 @@ pub fn mood() -> (&'static str, u32) {
 use gpui::{CursorStyle, ElementInputHandler, EntityInputHandler, MouseButton, Pixels, Point, TextAlign, TextRun, UTF16Selection, canvas, fill, font};
 use std::ops::Range;
 
+fn reply_size() -> Size<Pixels> {
+    Size::new(px(crate::notification::WIDTH + 24.), px(224.))
+}
+
 struct Chat {
     compact: bool,
     topic_key: Option<String>,
@@ -72,6 +76,11 @@ impl Chat {
 
 impl Render for Chat {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let viewport = window.viewport_size();
+        if self.compact && (viewport.width > reply_size().width || viewport.height > reply_size().height) {
+            window.on_next_frame(|window, _| window.resize(reply_size()));
+            return div().into_any_element();
+        }
         let input_entity = cx.entity();
         let input_focus = self.focus.clone();
         let (background, foreground) = crate::notification::theme();
@@ -230,9 +239,7 @@ pub fn open(topic_key: Option<String>, compact: bool) {
             ..Default::default()
         };
         if compact {
-            use crate::notification::WIDTH;
-            let size = Size::new(px(WIDTH + 24.), px(224.));
-            options.window_bounds = Some(WindowBounds::Windowed(Bounds::new(point(px(0.), px(0.)), size)));
+            options.window_bounds = Some(WindowBounds::Windowed(Bounds::new(point(px(0.), px(0.)), reply_size())));
             options.titlebar = None;
             options.window_background = WindowBackgroundAppearance::Transparent;
             options.kind = WindowKind::LayerShell(LayerShellOptions {
@@ -244,6 +251,7 @@ pub fn open(topic_key: Option<String>, compact: bool) {
             });
         }
         if let Err(error) = cx.open_window(options, move |window, cx| {
+            if compact { window.resize(reply_size()); }
             let focus = cx.focus_handle();
             focus.focus(window, cx);
             cx.new(|cx| {
