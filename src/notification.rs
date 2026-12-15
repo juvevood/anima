@@ -80,16 +80,17 @@ impl TextBlock {
 }
 
 pub fn pulse(accent: Rgba) -> impl IntoElement {
-    breathing_pulse(accent, 1.)
+    breathing_pulse(accent, 1., px(0.))
 }
 
-fn breathing_pulse(accent: Rgba, strength: f32) -> impl IntoElement {
+fn breathing_pulse(accent: Rgba, strength: f32, optical_offset: Pixels) -> impl IntoElement {
     canvas(|_, _, _| (), move |bounds, _, window, _| {
         let amplitude = 0.48 + strength * 0.52;
         let mut stroke = gpui::PathBuilder::stroke(px(1.45 + strength * 0.55));
-        stroke.move_to(bounds.origin + point(px(1.), px(9.)));
-        for (left, top) in [(5., 9.), (7., 3.), (11., 15.), (13., 6.), (15., 9.), (20., 9.)] {
-            stroke.line_to(bounds.origin + point(px(left), px(9. + (top - 9.) * amplitude)));
+        let axis = bounds.origin + point(px(0.), bounds.size.height / 2. + optical_offset);
+        stroke.move_to(axis + point(px(1.), px(0.)));
+        for (left, displacement) in [(5., 0.), (7., -6.), (11., 6.), (13., -3.), (15., 0.), (20., 0.)] {
+            stroke.line_to(axis + point(px(left), px(displacement * amplitude)));
         }
         if let Ok(path) = stroke.build() { window.paint_path(path, accent.opacity(0.65 + strength * 0.35)); }
     }).w(px(21.)).h(px(18.)).flex_none()
@@ -298,7 +299,7 @@ impl Render for Card {
                         .child(
                             div().h(px(HEADER_HEIGHT)).flex_none().flex().items_center().gap(px(7.))
                                 .child(div().id("talk").h(px(HEADER_HEIGHT)).flex_none().flex().items_center()
-                                    .cursor_pointer().child(breathing_pulse(accent, strength))
+                                    .cursor_pointer().child(breathing_pulse(accent, strength, window.pixel_snap(px(1.33))))
                                     .on_click(cx.listener(|card, _, _, cx| {
                                         if std::env::var_os("ANIMA_TOPIC").is_some() {
                                             card.close(10, cx);
