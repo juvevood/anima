@@ -13,10 +13,8 @@ use std::{env, process::{Command, ExitCode}};
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        Some("companion-ui") => companion::open(args.get(1).cloned(), false, false),
-        Some("reply") => companion::open(args.get(1).cloned(), true, false),
-        Some("presence") if initiative::enabled("desktop_presence") => companion::open(None, true, true),
-        Some("presence") => {}
+        Some("companion-ui") => companion::open(args.get(1).cloned(), false),
+        Some("reply") => companion::open(args.get(1).cloned(), true),
         Some("initiative") => {
             let preview = initiative::current(None).map(|topic| serde_json::json!({
                 "source":topic.source, "question":topic.question

@@ -22,8 +22,6 @@ use std::ops::Range;
 
 struct Chat {
     compact: bool,
-    resident: bool,
-    collapsed: bool,
     topic_key: Option<String>,
     focus: FocusHandle,
     input: String,
@@ -81,19 +79,6 @@ impl Render for Chat {
         let text = rgb(foreground);
         let (emotion, hue) = mood();
         let accent = rgb(hue);
-        if self.collapsed {
-            return div().id("presence").size_full().rounded(px(10.)).bg(base)
-                .flex().items_center().justify_center().cursor_pointer()
-                .hover(|style| style.bg(base.blend(accent.opacity(0.15))))
-                .child(crate::notification::pulse(accent))
-                .on_click(cx.listener(|chat, _, window, cx| {
-                    chat.collapsed = false;
-                    chat.messages = crate::cognition::history();
-                    window.resize(Size::new(px(352.), px(390.)));
-                    chat.focus.focus(window, cx);
-                    cx.notify();
-                })).into_any_element();
-        }
         let muted = base.blend(text.opacity(0.65));
         let now = chrono::Local::now();
         let context = if self.compact { Value::Null } else { crate::cognition::recent_context() };
@@ -169,14 +154,8 @@ impl Render for Chat {
                     .child(div().font_weight(FontWeight::BOLD).text_size(px(16.)).text_color(accent).child("Anima"))
                     .when(!self.compact, |header| header.child(div().text_size(px(12.)).text_color(accent).child(format!("{emotion} · {phase} · {status}")))))
                 .child(div().text_size(px(12.)).text_color(muted).child(now.format("%H:%M").to_string()))
-                .when(self.compact, |header| header.child(div().id("collapse").cursor_pointer().px_2().child("收起")
-                    .on_click(cx.listener(|chat, _, window, cx| {
-                        if chat.resident {
-                            chat.collapsed = true;
-                            window.resize(Size::new(px(46.), px(40.)));
-                            cx.notify();
-                        } else { cx.quit(); }
-                    })))))
+                .when(self.compact, |header| header.child(div().id("close").cursor_pointer().px_2().child("关闭")
+                    .on_click(cx.listener(|_, _, _, cx| cx.quit())))))
             .when(!self.compact, |root| root.child(div().flex().gap_2()
                 .child(div().flex_1().rounded_md().bg(text.opacity(0.05)).p_2()
                     .child(div().text_size(px(11.)).text_color(muted).child("最近两小时"))
@@ -236,7 +215,7 @@ pub fn launch(topic: Option<String>) {
     }
 }
 
-pub fn open(topic_key: Option<String>, compact: bool, resident: bool) {
+pub fn open(topic_key: Option<String>, compact: bool) {
     use gpui::{WindowBackgroundAppearance, WindowKind, layer_shell::*};
     gpui_platform::application().run(move |cx: &mut App| {
         let mut options = WindowOptions {
@@ -245,21 +224,21 @@ pub fn open(topic_key: Option<String>, compact: bool, resident: bool) {
             ..Default::default()
         };
         if compact {
-            let size = if resident { Size::new(px(46.), px(40.)) } else { Size::new(px(352.), px(390.)) };
+            let size = Size::new(px(352.), px(390.));
             options.window_bounds = Some(WindowBounds::Windowed(Bounds::new(point(px(0.), px(0.)), size)));
             options.titlebar = None;
             options.window_background = WindowBackgroundAppearance::Transparent;
             options.kind = WindowKind::LayerShell(LayerShellOptions {
                 namespace: "anima-companion".into(), layer: Layer::Top,
                 anchor: Anchor::BOTTOM | Anchor::RIGHT,
-                margin: Some((px(0.), px(18.), px(if resident { 22. } else { 70. }), px(0.))),
+                margin: Some((px(0.), px(18.), px(22.), px(0.))),
                 keyboard_interactivity: KeyboardInteractivity::OnDemand,
                 ..Default::default()
             });
         }
         if let Err(error) = cx.open_window(options, move |window, cx| {
             let focus = cx.focus_handle();
-            if !resident { focus.focus(window, cx); }
+            focus.focus(window, cx);
             cx.new(|cx| {
                 cx.on_focus(&focus, window, |_, _, cx| cx.notify()).detach();
                 cx.on_blur(&focus, window, |_, _, cx| cx.notify()).detach();
@@ -268,15 +247,7 @@ pub fn open(topic_key: Option<String>, compact: bool, resident: bool) {
                 if let Some(topic) = topic_key.as_deref().and_then(|key| crate::initiative::current(Some(key))) {
                     messages.push(json!({"role":"assistant","content":topic.detail}));
                 }
-                if resident {
-                    cx.spawn(async move |this, cx| {
-                        loop {
-                            cx.background_executor().timer(std::time::Duration::from_secs(30)).await;
-                            if this.update(cx, |_, cx| cx.notify()).is_err() { break; }
-                        }
-                    }).detach();
-                }
-                Chat { compact, resident, collapsed: resident, topic_key, focus, input: String::new(), selection: 0..0, marked: None, messages, busy: false, error: String::new() }
+                Chat { compact, topic_key, focus, input: String::new(), selection: 0..0, marked: None, messages, busy: false, error: String::new() }
             })
         }) {
             eprintln!("Anima: {error}");

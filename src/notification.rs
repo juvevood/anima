@@ -297,7 +297,8 @@ impl Render for Card {
                         .px(px(PADDING_X)).py(px(PADDING_Y)).flex().flex_col()
                         .child(
                             div().h(px(HEADER_HEIGHT)).flex_none().flex().items_center().gap(px(7.))
-                                .child(div().id("talk").cursor_pointer().child(breathing_pulse(accent, strength))
+                                .child(div().id("talk").h(px(HEADER_HEIGHT)).flex_none().flex().items_center()
+                                    .cursor_pointer().child(breathing_pulse(accent, strength))
                                     .on_click(cx.listener(|card, _, _, cx| {
                                         if std::env::var_os("ANIMA_TOPIC").is_some() {
                                             card.close(10, cx);
@@ -306,7 +307,7 @@ impl Render for Card {
                                             card.close(0, cx);
                                         }
                                     })))
-                                .child(div().flex_1().min_w_0().text_size(px(14.))
+                                .child(div().flex_1().min_w_0().text_size(px(14.)).line_height(px(HEADER_HEIGHT))
                                     .font_weight(FontWeight::BOLD).text_color(accent)
                                     .text_ellipsis().child(self.title.clone()))
                                 .child(div().flex_none().text_size(px(12.))

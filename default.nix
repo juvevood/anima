@@ -63,19 +63,6 @@ in {
     Exec=${anima}/bin/anima notifications
     SystemdService=anima-notifications.service
   '';
-  systemd.user.services.anima-presence = {
-    Unit = {
-      Description = "Anima desktop pulse";
-      PartOf = ["graphical-session.target"];
-      After = ["graphical-session.target"];
-    };
-    Service = {
-      ExecStart = "${anima}/bin/anima presence";
-      Restart = "on-failure";
-      RestartSec = 5;
-    };
-    Install.WantedBy = ["graphical-session.target"];
-  };
   systemd.user.services.anima = {
     Unit = {
       Description = "Anima desktop companion";
