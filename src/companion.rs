@@ -18,7 +18,7 @@ pub fn mood() -> (&'static str, u32) {
 }
 
 use gpui::{CursorStyle, ElementInputHandler, EntityInputHandler, MouseButton, Pixels, Point, TextAlign, TextRun, UTF16Selection, canvas, fill, font};
-use std::ops::Range;
+use std::{ops::Range, time::Duration};
 
 fn reply_size() -> Size<Pixels> {
     Size::new(px(crate::notification::WIDTH + 24.), px(224.))
@@ -37,16 +37,45 @@ struct Chat {
     selection: Range<usize>,
     marked: Option<Range<usize>>,
     messages: Vec<Value>,
+    conversation: gpui::ScrollHandle,
+    blink: Option<gpui::Task<()>>,
+    caret_visible: bool,
     busy: bool,
     error: String,
 }
 
 impl Chat {
+    fn reset_caret(&mut self) {
+        self.blink = None;
+        self.caret_visible = true;
+    }
+
+    fn show_caret(&mut self, focused: bool, cx: &mut Context<Self>) -> bool {
+        if !focused || !self.selection.is_empty() {
+            self.reset_caret();
+            return false;
+        }
+        if self.blink.is_none() {
+            self.blink = Some(cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(Duration::from_millis(530)).await;
+                    if this.update(cx, |chat, cx| {
+                        chat.caret_visible = !chat.caret_visible;
+                        cx.notify();
+                    }).is_err() { break; }
+                }
+            }));
+        }
+        self.caret_visible
+    }
+
     fn send_prompt(&mut self, prompt: &str, cx: &mut Context<Self>) {
         if self.busy || self.marked.is_some() { return; }
         self.input.clear();
         self.selection = 0..0;
         self.messages.push(json!({"role":"user","content":prompt}));
+        self.conversation.scroll_to_bottom();
+        self.reset_caret();
         self.busy = true;
         self.error.clear();
         let message = prompt.to_owned();
@@ -62,6 +91,7 @@ impl Chat {
                     Ok(answer) => {
                         chat.topic_key = None;
                         chat.messages.push(json!({"role":"assistant","content":answer}));
+                        chat.conversation.scroll_to_bottom();
                     }
                     Err(error) => chat.error = error,
                 }
@@ -121,7 +151,9 @@ impl Render for Chat {
         let lines = window.text_system().shape_text(display.into(), px(15.), &[run], Some(input_width), None).unwrap_or_default();
         let input_height = lines.iter().map(|line| line.size(line_height).height).sum::<Pixels>().max(line_height);
         let selection = self.selection.clone();
-        let mut messages = div().id("conversation").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap_4();
+        let show_caret = self.show_caret(focused, cx);
+        let mut messages = div().id("conversation").flex_1().min_h_0().overflow_y_scroll()
+            .track_scroll(&self.conversation).flex().flex_col().gap_4();
         for message in self.messages.iter().skip(if self.compact { self.messages.len().saturating_sub(1) } else { 0 }) {
             let user = message["role"] == "user";
             if self.compact {
@@ -129,7 +161,7 @@ impl Render for Chat {
                     .child(message["content"].as_str().unwrap_or("").to_owned()));
                 continue;
             }
-            messages = messages.child(div().w_full().flex().flex_col().gap_1()
+            messages = messages.child(div().flex_none().w_full().flex().flex_col().gap_1()
                 .child(div().text_size(px(11.)).text_color(if user { muted } else { accent }).child(if user { "你" } else { "Anima" }))
                 .child(div().p_3().rounded_lg().bg(text.opacity(if user { 0.08 } else { 0.03 })).text_size(px(15.)).line_height(px(24.))
                     .child(message["content"].as_str().unwrap_or("").to_owned())));
@@ -148,6 +180,7 @@ impl Render for Chat {
                         } else { chat.selection.clone() };
                         chat.input.replace_range(range.clone(), "");
                         chat.selection = range.start..range.start;
+                        chat.reset_caret();
                         cx.notify();
                     }
                     "a" if event.keystroke.modifiers.control => { chat.selection = 0..chat.input.len(); cx.notify(); }
@@ -157,7 +190,9 @@ impl Render for Chat {
                             "left" => chat.input[..chat.selection.start].char_indices().next_back().map_or(0, |(i,_)| i),
                             _ => chat.input[chat.selection.end..].chars().next().map_or(chat.input.len(), |c| chat.selection.end+c.len_utf8()),
                         };
-                        chat.selection=cursor..cursor; cx.notify();
+                        chat.selection = cursor..cursor;
+                        chat.reset_caret();
+                        cx.notify();
                     }
                     "v" if event.keystroke.modifiers.control => {
                         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) { chat.replace_text_in_range(None, &text, window, cx); }
@@ -198,6 +233,7 @@ impl Render for Chat {
                 .when(self.compact, |input| input.flex_none().p_2().max_h(px(66.)).overflow_y_scroll())
                 .on_mouse_down(MouseButton::Left, cx.listener(|chat, _, window, cx| {
                     chat.focus.focus(window, cx);
+                    chat.reset_caret();
                     cx.notify();
                 }))
                 .child(canvas(|_, _, _| (), move |bounds, _, window, cx| {
@@ -208,7 +244,7 @@ impl Render for Chat {
                         if let Err(error) = line.paint(origin, line_height, TextAlign::Left, None, window, cx) {
                             eprintln!("Anima: input rendering failed: {error}");
                         }
-                        if focused && selection.is_empty() && selection.start >= offset && selection.start <= offset + line.len() {
+                        if show_caret && selection.start >= offset && selection.start <= offset + line.len() {
                             if let Some(position) = line.position_for_index(selection.start - offset, line_height) {
                                 window.paint_quad(fill(Bounds::new(origin + position + point(px(0.), px(3.)), Size::new(px(1.5), px(18.))), accent));
                             }
@@ -275,7 +311,12 @@ pub fn open(topic_key: Option<String>, compact: bool) {
                 if let Some(topic) = topic_key.as_deref().and_then(|key| crate::initiative::current(Some(key))) {
                     messages.push(json!({"role":"assistant","content":topic.detail}));
                 }
-                Chat { compact, topic_key, focus, input: String::new(), selection: 0..0, marked: None, messages, busy: false, error: String::new() }
+                let conversation = gpui::ScrollHandle::new();
+                conversation.scroll_to_bottom();
+                Chat {
+                    compact, topic_key, focus, input: String::new(), selection: 0..0, marked: None,
+                    messages, conversation, blink: None, caret_visible: true, busy: false, error: String::new(),
+                }
             })
         }) {
             eprintln!("Anima: {error}");
@@ -316,6 +357,7 @@ impl EntityInputHandler for Chat {
         self.input.replace_range(bytes.clone(), text);
         let end = bytes.start + text.len();
         self.selection = end..end;
+        self.reset_caret();
         self.marked = None;
         cx.notify();
     }
