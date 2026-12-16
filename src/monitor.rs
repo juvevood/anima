@@ -563,6 +563,7 @@ pub fn run() {
     let mut delayed: Vec<(Instant, Notice)> = Vec::new();
     let mut night_sent = false;
     let mut scheduled = HashSet::new();
+    let mut weather = crate::weather::watch::Watch::default();
     let mut rest_until: Option<Instant> = None;
     let mut dismissals = recent_dismissals();
     let mut last_discretionary: Option<Instant> = None;
@@ -610,6 +611,13 @@ pub fn run() {
         let activity_state = activity.load(std::sync::atomic::Ordering::Relaxed);
         let active = activity_state == activity::ACTIVE;
         scheduled_reminders(&clock, &mut pending, &mut scheduled);
+        if let Some(update) = weather.tick(stamp) {
+            pending.retain(|event| event.kind != "weather");
+            if let Some(body) = update {
+                pending.push_back(notice("care", "出门前，留意一下天气", body,
+                    "按固定城市检查高德实况和中央气象台近期预警。", "weather", vec![]));
+            }
+        }
         if active { crate::actions::scheduled_automations(&clock, None); }
         if health_sample.is_none_or(|last: Instant| now.duration_since(last) >= Duration::from_secs(30)) {
             health.sample(&mut disks, &mut pending);
@@ -778,6 +786,7 @@ pub fn run() {
         pending.retain(|event| {
             let relevant = match event.kind {
                 "heat" => hot,
+                "weather" => now.saturating_duration_since(event.created) < Duration::from_secs(3600),
                 "recovery" => now.saturating_duration_since(event.created) < Duration::from_secs(300)
                     && match event.recovered_from {
                         Some("heat") => !hot && temperature > 0. && temperature < 85.,
@@ -875,6 +884,7 @@ pub fn run() {
                         }
                     }
                     if let Some(child) = notify(&event, topic_key.as_deref()) {
+                        if event.kind == "weather" { weather.sent(stamp); }
                         if event.kind == "heat" { heat.shown = true; }
                         if let Some(key) = &topic_key { remember("initiative", key); }
                         remember("notice", event.title);

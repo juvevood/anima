@@ -1,4 +1,5 @@
 use serde_json::{Value, json};
+pub mod watch;
 use std::{io::Write, process::{Command, Stdio}};
 
 pub fn chat_args(message: &str) -> Option<&str> {
@@ -82,6 +83,11 @@ fn request(key: &str, url: &str) -> Result<Value, String> {
     Ok(data)
 }
 
+fn local_code(get: impl Fn(&str) -> Result<Value, String>) -> Result<String, String> {
+    get("https://restapi.amap.com/v3/ip")?["adcode"].as_str().filter(|s| valid_code(s))
+        .map(str::to_owned).ok_or_else(|| "无法通过 IP 定位，请指定六位城市编码，例如 /天气 330100".into())
+}
+
 fn valid_code(code: &str) -> bool {
     code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit())
 }
@@ -90,6 +96,11 @@ pub fn query(args: &str) -> Result<String, String> {
     let config = crate::cognition::config_section("amap").unwrap_or_default();
     let key = config["api_key"].as_str().map(str::trim).filter(|s| !s.is_empty())
         .ok_or("请在 config.json 中配置高德 Web 服务密钥 amap.api_key")?;
+    let city = config["city_adcode"].as_str().unwrap_or_default().trim();
+    if !city.is_empty() && args.split_whitespace().all(|s| matches!(s, "预报" | "--forecast")) {
+        if !valid_code(city) { return Err("amap.city_adcode 需要六位行政区编码".into()); }
+        return lookup(&format!("{city} {args}"), |url| request(key, url));
+    }
     lookup(args, |url| request(key, url))
 }
 
@@ -103,24 +114,19 @@ fn lookup(args: &str, get: impl Fn(&str) -> Result<Value, String>) -> Result<Str
             _ => return Err("用法：weather [城市名或编码] [--forecast] 或 /天气 [城市名或编码] [预报]".into()),
         }
     }
-    let location;
     let code = match city {
-        Some(code) if valid_code(code) => code,
+        Some(code) if valid_code(code) => code.to_owned(),
         Some(name) => {
-            location = get(&format!("https://restapi.amap.com/v3/config/district?subdistrict=0&keywords={name}"))?;
+            let location = get(&format!("https://restapi.amap.com/v3/config/district?subdistrict=0&keywords={name}"))?;
             let matches = location["districts"].as_array().ok_or("未找到该城市")?;
             let mut exact = matches.iter().filter(|d| d["name"].as_str().is_some_and(|n| {
                 n == name || n.strip_suffix('市') == Some(name)
             }));
             let district = exact.next().ok_or("未找到该城市，请提供完整行政区名称或六位编码")?;
             if exact.next().is_some() { return Err("存在同名地区，请指定六位城市编码".into()); }
-            district["adcode"].as_str().filter(|s| valid_code(s)).ok_or("城市编码无效")?
+            district["adcode"].as_str().filter(|s| valid_code(s)).ok_or("城市编码无效")?.to_owned()
         }
-        None => {
-            location = get("https://restapi.amap.com/v3/ip")?;
-            location["adcode"].as_str().filter(|s| valid_code(s))
-                .ok_or("无法通过 IP 定位，请指定六位城市编码，例如 /天气 330100")?
-        }
+        None => local_code(&get)?,
     };
     let mode = if forecast { "all" } else { "base" };
     let data = get(&format!("https://restapi.amap.com/v3/weather/weatherInfo?city={code}&extensions={mode}"))?;

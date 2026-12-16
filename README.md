@@ -40,4 +40,6 @@ Set `amap.api_key` to an Amap Web Service key. Chat models with tool calling can
 
 To bypass the model, run `anima weather` or `anima weather 成都 --forecast`, or use `/天气` or `/天气 成都 预报` in chat.
 
-Amap locates the public IP by default. A VPN or proxy can change the detected city. Pass a six-digit administrative code to skip IP lookup, e.g. `anima weather 330100` or `/天气 330100 预报`.
+Set `amap.city_adcode` to a six-digit code (e.g. `"510100"` for Chengdu) to pin the default city. Manual queries otherwise use public IP location. Naming another city only overrides that query.
+
+With `amap.weather_reminders` and `persona.reminders` enabled, the daemon checks the pinned city at startup and hourly. It checks Amap conditions and recent National Meteorological Center warnings for the city and its districts. No pinned city means no polling. Notices respect quiet hours and suppress repeat risks for six hours. The public feed can be delayed or incomplete; keep official alerts enabled.

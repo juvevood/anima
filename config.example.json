@@ -26,6 +26,8 @@
     "api_key": ""
   },
   "amap": {
+    "city_adcode": "",
+    "weather_reminders": false,
     "api_key": ""
   },
   "routines": {},
