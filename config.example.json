@@ -25,6 +25,9 @@
     "model": "your-embedding-model",
     "api_key": ""
   },
+  "amap": {
+    "api_key": ""
+  },
   "routines": {},
   "automations": [],
   "reminders": []

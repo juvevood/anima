@@ -234,6 +234,12 @@ pub fn chat(message: &str) -> Result<String, String> {
 }
 
 pub fn chat_with_topic(message: &str, topic_key: Option<&str>) -> Result<String, String> {
+    if let Some(args) = crate::weather::chat_args(message)
+        && (message.trim().starts_with("/天气") || !monitor::chat_model_configured()) {
+        let report = crate::weather::query(args)?;
+        monitor::remember("companion-contact", "chat");
+        return Ok(report);
+    }
     let (command, value) = message.trim().split_once(char::is_whitespace).unwrap_or((message.trim(), ""));
     if matches!(command, "/目标" | "/记住" | "/完成") {
         let value = value.trim();
@@ -286,7 +292,7 @@ pub fn chat_with_topic(message: &str, topic_key: Option<&str>) -> Result<String,
     }
     let user = json!({"role":"user","content":bounded(message, 4000)});
     messages.push(user.clone());
-    let answer = monitor::model_request(messages)?;
+    let answer = monitor::chat_request(messages)?;
     prior.push(user);
     prior.push(json!({"role":"assistant","content":answer}));
     save_history(prior)?;

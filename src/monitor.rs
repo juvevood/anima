@@ -926,6 +926,22 @@ pub fn model_request(messages: Vec<Value>) -> Result<String, String> {
 }
 
 pub fn model_request_with_timeout(messages: Vec<Value>, timeout: u64) -> Result<String, String> {
+    request_model(messages, timeout, false)
+}
+
+pub fn chat_model_configured() -> bool {
+    let config = crate::cognition::config_section("llm").unwrap_or_default();
+    [("ANIMA_LLM_URL", "url"), ("ANIMA_LLM_MODEL", "model")].iter().all(|(env, key)| {
+        std::env::var(env).ok().or_else(|| config[*key].as_str().map(str::to_owned))
+            .is_some_and(|v| !v.trim().is_empty())
+    })
+}
+
+pub fn chat_request(messages: Vec<Value>) -> Result<String, String> {
+    request_model(messages, 120, crate::weather::enabled())
+}
+
+fn request_model(messages: Vec<Value>, timeout: u64, weather: bool) -> Result<String, String> {
     let config = crate::cognition::config_section("llm").unwrap_or(Value::Null);
     let setting = |variable: &str, field: &str| {
         std::env::var(variable).ok().or_else(|| config[field].as_str().map(str::to_owned))
@@ -937,7 +953,7 @@ pub fn model_request_with_timeout(messages: Vec<Value>, timeout: u64) -> Result<
         if endpoint.trim_end_matches('/').ends_with("/responses") { "responses".into() } else { "chat".into() }
     });
     let endpoint = endpoint.trim_end_matches('/');
-    let (endpoint, request) = match protocol.as_str() {
+    let (endpoint, mut request) = match protocol.as_str() {
         "responses" => (
             if endpoint.ends_with("/responses") { endpoint.to_owned() }
             else { format!("{endpoint}/responses") },
@@ -950,15 +966,86 @@ pub fn model_request_with_timeout(messages: Vec<Value>, timeout: u64) -> Result<
         ),
         _ => return Err("wire_api 必须为 responses 或 chat".into()),
     };
+    let responses = protocol == "responses";
+    if weather {
+        request["tools"] = json!([crate::weather::tool(responses)]);
+    }
+    let key = setting("ANIMA_LLM_KEY", "api_key");
+    let mut response = send_model(&endpoint, key.as_deref(), timeout, &request)?;
+    if weather && append_weather_results(&mut request, &response, responses, crate::weather::call)? {
+        request["tool_choice"] = json!("none");
+        response = send_model(&endpoint, key.as_deref(), timeout, &request)?;
+    }
+    model_text(&response, responses)
+}
+
+fn append_weather_results(request: &mut Value, response: &Value, responses: bool,
+    run: impl Fn(&Value) -> Result<String, String>) -> Result<bool, String> {
+    let message = &response["choices"][0]["message"];
+    let items = if responses { &response["output"] } else { &message["tool_calls"] };
+    let calls: Vec<_> = items.as_array().into_iter().flatten()
+        .filter(|item| !responses || item["type"] == "function_call").collect();
+    if calls.is_empty() { return Ok(false); }
+    if calls.len() > 4 { return Err("一次最多查询四组天气".into()); }
+    let history = request[if responses { "input" } else { "messages" }].as_array_mut().ok_or("无效对话")?;
+    if responses {
+        history.extend(items.as_array().unwrap().iter().cloned());
+    } else {
+        history.push(message.clone());
+    }
+    for call in calls {
+        let id = call[if responses { "call_id" } else { "id" }].as_str().ok_or("缺少工具调用标识")?;
+        let function = if responses { call } else { &call["function"] };
+        let output = run(function).unwrap_or_else(|e| format!("查询失败，不要推测天气：{e}"));
+        history.push(if responses {
+            json!({"type":"function_call_output","call_id":id,"output":output})
+        } else {
+            json!({"role":"tool","tool_call_id":id,"content":output})
+        });
+    }
+    Ok(true)
+}
+
+#[cfg(test)]
+mod weather_tests {
+    use super::*;
+
+    #[test]
+    fn responses_keeps_call_and_returns_matching_output() {
+        let mut request = json!({"input":[]});
+        let response = json!({"output":[{"type":"reasoning","id":"r"},
+            {"type":"function_call","name":"get_weather","call_id":"c"}]});
+        assert!(append_weather_results(&mut request, &response, true, |f| {
+            assert_eq!(f["name"], "get_weather");
+            Ok("成都 阴".into())
+        }).unwrap());
+        assert_eq!(request["input"][0]["id"], "r");
+        assert_eq!(request["input"][2], json!({"type":"function_call_output","call_id":"c","output":"成都 阴"}));
+    }
+
+    #[test]
+    fn chat_reports_tool_failure_and_skips_plain_messages() {
+        let mut request = json!({"messages":[]});
+        let plain = json!({"choices":[{"message":{"content":"你好"}}]});
+        assert!(!append_weather_results(&mut request, &plain, false, |_| unreachable!()).unwrap());
+        let response = json!({"choices":[{"message":{"role":"assistant","tool_calls":[
+            {"id":"c","function":{"name":"get_weather","arguments":"invalid"}}]}}]});
+        assert!(append_weather_results(&mut request, &response, false, crate::weather::call).unwrap());
+        assert_eq!(request["messages"][1]["tool_call_id"], "c");
+        assert!(request["messages"][1]["content"].as_str().unwrap().contains("查询失败"));
+    }
+}
+
+fn send_model(endpoint: &str, key: Option<&str>, timeout: u64, request: &Value) -> Result<Value, String> {
     let mut command = Command::new("curl");
     command.args(["--fail-with-body", "--silent", "--show-error", "--max-time", &timeout.to_string(), "--header", "Content-Type: application/json", "--data-binary", "@-"]);
-    if let Some(key) = setting("ANIMA_LLM_KEY", "api_key") {
+    if let Some(key) = key {
         // Keep the credential out of curl’s command-line arguments.
         if key.contains(['\r','\n']) { return Err("无效的 API Key".into()); }
         command.env("ANIMA_LLM_KEY", key);
         command.args(["--variable", "%ANIMA_LLM_KEY", "--expand-header", "Authorization: Bearer {{ANIMA_LLM_KEY}}"]);
     }
-    command.args(["--", &endpoint]);
+    command.args(["--", endpoint]);
     use std::process::Stdio;
     let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
     child.stdin.take().ok_or("模型请求通道不可用")?.write_all(request.to_string().as_bytes()).map_err(|e| e.to_string())?;
@@ -971,9 +1058,12 @@ pub fn model_request_with_timeout(messages: Vec<Value>, timeout: u64) -> Result<
             None => format!("模型接口请求失败，curl 退出码 {}", output.status.code().unwrap_or(-1)),
         });
     }
-    let response: Value = serde_json::from_slice(&output.stdout)
-        .map_err(|error| format!("模型接口未返回有效 JSON，请检查 url 和 wire_api：{error}"))?;
-    if protocol == "responses" {
+    serde_json::from_slice(&output.stdout)
+        .map_err(|error| format!("模型接口未返回有效 JSON，请检查 url 和 wire_api：{error}"))
+}
+
+fn model_text(response: &Value, responses: bool) -> Result<String, String> {
+    if responses {
         let text = response["output"].as_array().into_iter().flatten()
             .filter(|item| item["type"] == "message")
             .flat_map(|item| item["content"].as_array().into_iter().flatten())

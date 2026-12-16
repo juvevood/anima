@@ -33,6 +33,14 @@ anima = {
 
 全部配置统一保存在 `~/.config/anima/config.json`，可从仓库中的 `config.example.json` 复制后修改。设置 `XDG_CONFIG_HOME` 时，文件位于该目录下的 `anima/config.json`。
 
+### 天气
+
+在 `amap.api_key` 填入高德 Web 服务 Key。支持工具调用的聊天模型可以回答“成都天气怎么样？”并处理“那明天呢？”等追问。Anima 将查询到的城市和天气发给模型，不发送高德密钥。
+
+不经过模型时，用 `anima weather` 查询实况，或用 `anima weather 成都 --forecast` 查看多日预报。聊天中也可输入 `/天气` 或 `/天气 成都 预报`。
+
+默认按公网出口 IP 定位，代理或 VPN 可能影响结果。指定六位行政区编码可跳过定位，例如 `anima weather 330100` 或 `/天气 330100 预报`。
+
 ## 温柔的主动陪伴
 
 在 `~/.config/anima/config.json` 的 `persona` 分区中合并以下设置，可以启用伴侣表达与主动关怀。其他配置可放在同一文件的 `llm`、`embedding`、`routines`、`automations` 和 `reminders` 分区。

@@ -7,12 +7,17 @@ mod companion;
 mod monitor;
 mod memory;
 mod notification;
+mod weather;
 
 use std::{env, process::{Command, ExitCode}};
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {
+        Some("weather") => match weather::query(&args[1..].join(" ")) {
+            Ok(report) => println!("{report}"),
+            Err(error) => { eprintln!("{error}"); return ExitCode::FAILURE; }
+        },
         Some("companion-ui") => companion::open(args.get(1).cloned(), false),
         Some("schedule-status") => match monitor::schedule_status() {
             Ok(status) => println!("{}", serde_json::to_string_pretty(&status).unwrap()),
@@ -153,7 +158,7 @@ fn main() -> ExitCode {
         },
         Some("demo") => notification::show("care", "该歇一会儿啦", "今天也很努力呢。起来喝杯水，放松一下肩膀吧。", "专注陪伴"),
         _ => {
-            eprintln!("用法: anima daemon | demo | review | run <程序> [参数] | chat <消息> | chat-reset | recall [关键词] | plan <桌面目标> | diagnose | habits | suggestions | routine [名称] | done <任务> | failed <任务> | ask <指令> | show <情绪> <标题> <正文> <指标>");
+            eprintln!("用法: anima daemon | demo | review | weather [城市名或编码] [--forecast] | run <程序> [参数] | chat <消息> | chat-reset | recall [关键词] | plan <桌面目标> | diagnose | habits | suggestions | routine [名称] | done <任务> | failed <任务> | ask <指令> | show <情绪> <标题> <正文> <指标>");
             return ExitCode::FAILURE;
         }
     }
