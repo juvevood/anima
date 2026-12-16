@@ -24,6 +24,11 @@ fn reply_size() -> Size<Pixels> {
     Size::new(px(crate::notification::WIDTH + 24.), px(224.))
 }
 
+fn oversized_reply(window: &Window) -> bool {
+    let viewport = window.viewport_size();
+    viewport.width > reply_size().width || viewport.height > reply_size().height
+}
+
 struct Chat {
     compact: bool,
     topic_key: Option<String>,
@@ -76,9 +81,7 @@ impl Chat {
 
 impl Render for Chat {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let viewport = window.viewport_size();
-        if self.compact && (viewport.width > reply_size().width || viewport.height > reply_size().height) {
-            window.on_next_frame(|window, _| window.resize(reply_size()));
+        if self.compact && oversized_reply(window) {
             return div().into_any_element();
         }
         let input_entity = cx.entity();
@@ -255,6 +258,16 @@ pub fn open(topic_key: Option<String>, compact: bool) {
             let focus = cx.focus_handle();
             focus.focus(window, cx);
             cx.new(|cx| {
+                if compact {
+                    // A late layer-shell configure can restore the entire output's size.
+                    cx.observe_window_bounds(window, |_, window, cx| {
+                        if oversized_reply(window) {
+                            window.defer(cx, |window, _| {
+                                if oversized_reply(window) { window.resize(reply_size()); }
+                            });
+                        }
+                    }).detach();
+                }
                 cx.on_focus(&focus, window, |_, _, cx| cx.notify()).detach();
                 cx.on_blur(&focus, window, |_, _, cx| cx.notify()).detach();
                 cx.observe_window_activation(window, |_, _, cx| cx.notify()).detach();

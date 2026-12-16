@@ -169,14 +169,12 @@ pub(crate) fn theme() -> (u32, u32) {
     (background, foreground)
 }
 
+// Internal result for the pulse shortcut; callers still receive a normal dismissal.
+const REPLY_WITHOUT_TOPIC: i32 = -1;
+
 impl Card {
     fn close(&mut self, code: i32, cx: &mut Context<Self>) {
         if self.closing.is_some() { return; }
-        if code == 10 {
-            if let Ok(key) = std::env::var("ANIMA_TOPIC") {
-                crate::companion::launch((!key.is_empty()).then_some(key));
-            }
-        }
         self.result.store(code, Ordering::Relaxed);
         self.closing = Some(Instant::now());
         cx.notify();
@@ -304,8 +302,7 @@ impl Render for Card {
                                         if std::env::var_os("ANIMA_TOPIC").is_some() {
                                             card.close(10, cx);
                                         } else {
-                                            crate::companion::launch(None);
-                                            card.close(0, cx);
+                                            card.close(REPLY_WITHOUT_TOPIC, cx);
                                         }
                                     })))
                                 .child(div().flex_1().min_w_0().text_size(px(14.)).line_height(px(HEADER_HEIGHT))
@@ -429,7 +426,18 @@ pub fn show_card(mood: &str, title: &str, body: &str, reason: &str, timeout: u64
             }).detach();
         }
     });
-    result.load(Ordering::Relaxed)
+    // Avoid mapping the reply while the notification layer is fading out.
+    let code = result.load(Ordering::Relaxed);
+    if code == REPLY_WITHOUT_TOPIC {
+        crate::companion::launch(None);
+        return 0;
+    }
+    if code == 10 {
+        if let Ok(key) = std::env::var("ANIMA_TOPIC") {
+            crate::companion::launch((!key.is_empty()).then_some(key));
+        }
+    }
+    code
 }
 
 pub fn show(mood: &str, title: &str, body: &str, source: &str) {
