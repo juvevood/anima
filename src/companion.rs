@@ -127,7 +127,7 @@ impl Render for Chat {
         let text = rgb(foreground);
         let (emotion, hue) = mood();
         let language = crate::language::current();
-        let t = |zh: &'static str, en: &'static str| crate::language::text(language, zh, en);
+        let t = move |zh: &'static str, en: &'static str| crate::language::text(language, zh, en);
         let accent = rgb(hue);
         let muted = base.blend(text.opacity(0.65));
         let now = chrono::Local::now();
