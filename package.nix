@@ -1,5 +1,11 @@
 {pkgs, lib}:
-pkgs.rustPlatform.buildRustPackage {
+let
+  rustPlatform = pkgs.makeRustPlatform {
+    cargo = pkgs.rust-bin.nightly.latest.cargo;
+    rustc = pkgs.rust-bin.nightly.latest.rustc;
+  };
+in
+rustPlatform.buildRustPackage {
   pname = "anima";
   version = "0.1.0";
   src = lib.cleanSource ./.;
