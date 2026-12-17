@@ -8,6 +8,7 @@ mod monitor;
 mod memory;
 mod notification;
 mod weather;
+mod language;
 
 use std::{env, process::{Command, ExitCode}};
 

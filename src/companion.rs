@@ -8,11 +8,17 @@ pub fn mood() -> (&'static str, u32) {
         let time = chrono::DateTime::parse_from_rfc3339(entry["time"].as_str()?).ok()?;
         (chrono::Local::now().signed_duration_since(time).num_minutes() < 30).then(|| entry["text"].as_str()).flatten()
     }).unwrap_or("calm");
-    match name {
-        "joy" => ("开心", 0xeab875),
-        "care" => ("关怀", 0xe8a46e),
-        "alert" | "urgent" => ("担忧", 0xd96b52),
-        "night" => ("晚安", 0xa69acb),
+    let english = !crate::language::current().is_chinese();
+    match (name, english) {
+        ("joy", false) => ("开心", 0xeab875),
+        ("care", false) => ("关怀", 0xe8a46e),
+        ("alert" | "urgent", false) => ("担忧", 0xd96b52),
+        ("night", false) => ("晚安", 0xa69acb),
+        ("joy", true) => ("Joy", 0xeab875),
+        ("care", true) => ("Care", 0xe8a46e),
+        ("alert" | "urgent", true) => ("Concern", 0xd96b52),
+        ("night", true) => ("Good night", 0xa69acb),
+        (_, true) => ("Calm", 0x7fa38d),
         _ => ("平静", 0x7fa38d),
     }
 }
@@ -120,6 +126,8 @@ impl Render for Chat {
         let base = rgb(background);
         let text = rgb(foreground);
         let (emotion, hue) = mood();
+        let language = crate::language::current();
+        let t = |zh: &'static str, en: &'static str| crate::language::text(language, zh, en);
         let accent = rgb(hue);
         let muted = base.blend(text.opacity(0.65));
         let now = chrono::Local::now();
@@ -127,17 +135,17 @@ impl Render for Chat {
         let focus_minutes = context["focus_minutes"].as_u64().unwrap_or(0);
         let event_count = context["recent_events"].as_array().map_or(0, Vec::len);
         let phase = match context["phase"].as_str().unwrap_or("quiet") {
-            "focused" => "专注中",
-            "working" => "工作中",
-            "recovering" => "整理中",
-            "returned" => "刚回来",
-            "completed" => "刚完成",
-            _ => "安静陪伴",
+            "focused" => t("专注中", "Focused"),
+            "working" => t("工作中", "Working"),
+            "recovering" => t("整理中", "Tidying up"),
+            "returned" => t("刚回来", "Back"),
+            "completed" => t("刚完成", "Completed"),
+            _ => t("安静陪伴", "Quiet company"),
         };
-        let status = if self.busy { "正在想" } else if event_count > 0 { "刚刚陪你留意着" } else { "随时在这里" };
+        let status = if self.busy { t("正在想", "Thinking") } else if event_count > 0 { t("刚刚陪你留意着", "Keeping an eye on things") } else { t("随时在这里", "Here whenever you need") };
         let focused = self.focus.is_focused(window) && window.is_window_active();
         let placeholder = self.input.is_empty() && !focused;
-        let display = if placeholder { "想和我说些什么？".to_owned() } else { self.input.clone() };
+        let display = if placeholder { t("想和我说些什么？", "What would you like to talk about?").to_owned() } else { self.input.clone() };
         let line_height = px(24.);
         let input_width = (window.viewport_size().width - px(66.)).max(px(1.));
         let run = TextRun {
@@ -206,24 +214,24 @@ impl Render for Chat {
                     .child(div().font_weight(FontWeight::BOLD).text_size(px(16.)).text_color(accent).child("Anima"))
                     .when(!self.compact, |header| header.child(div().text_size(px(12.)).text_color(accent).child(format!("{emotion} · {phase} · {status}")))))
                 .child(div().text_size(px(12.)).text_color(muted).child(now.format("%H:%M").to_string()))
-                .when(self.compact, |header| header.child(div().id("close").cursor_pointer().px_2().child("关闭")
+                .when(self.compact, |header| header.child(div().id("close").cursor_pointer().px_2().child(t("关闭", "Close"))
                     .on_click(cx.listener(|_, _, _, cx| cx.quit())))))
             .when(!self.compact, |root| root.child(div().flex().gap_2()
                 .child(div().flex_1().rounded_md().bg(text.opacity(0.05)).p_2()
-                    .child(div().text_size(px(11.)).text_color(muted).child("最近两小时"))
-                    .child(div().text_size(px(14.)).child(if event_count == 0 { "还没有新的动静".to_owned() } else { format!("记录了 {event_count} 个变化") })))
+                    .child(div().text_size(px(11.)).text_color(muted).child(t("最近两小时", "Last two hours")))
+                    .child(div().text_size(px(14.)).child(if event_count == 0 { t("还没有新的动静", "Nothing new yet").to_owned() } else { if language.is_chinese() { format!("记录了 {event_count} 个变化") } else { format!("{event_count} changes recorded") } })))
                 .child(div().flex_1().rounded_md().bg(text.opacity(0.05)).p_2()
-                    .child(div().text_size(px(11.)).text_color(muted).child("专注时间"))
-                    .child(div().text_size(px(14.)).child(if focus_minutes == 0 { "准备好就开始".to_owned() } else { format!("已专注 {focus_minutes} 分钟") })))))
+                    .child(div().text_size(px(11.)).text_color(muted).child(t("专注时间", "Focus time")))
+                    .child(div().text_size(px(14.)).child(if focus_minutes == 0 { t("准备好就开始", "Ready when you are").to_owned() } else { if language.is_chinese() { format!("已专注 {focus_minutes} 分钟") } else { format!("Focused for {focus_minutes} minutes") } })))))
             .when(self.messages.is_empty() && !self.compact, |element| element.child(
                 div().rounded_lg().border_1().border_color(accent.opacity(0.25)).bg(accent.opacity(0.06)).p_4()
-                    .child(div().text_size(px(16.)).child("我在。"))
-                    .child(div().mt_1().text_size(px(13.)).text_color(muted).line_height(px(21.)).child("可以告诉我现在在做什么，或者让我帮你整理一下今天的节奏。"))
+                    .child(div().text_size(px(16.)).child(t("我在。", "I'm here.")))
+                    .child(div().mt_1().text_size(px(13.)).text_color(muted).line_height(px(21.)).child(t("可以告诉我现在在做什么，或者让我帮你整理一下今天的节奏。", "Tell me what you are working on, or let me help you shape the rest of today.")))
                     .child(div().mt_3().flex().gap_2()
-                        .child(div().id("review-today").cursor_pointer().rounded_md().bg(accent.opacity(0.16)).px_3().py_2().text_size(px(12.)).child("回顾今天")
-                            .on_click(cx.listener(|chat, _, _, cx| chat.send_prompt("回顾一下今天的工作和进展", cx))))
-                        .child(div().id("plan-rest").cursor_pointer().rounded_md().bg(text.opacity(0.06)).px_3().py_2().text_size(px(12.)).child("帮我安排休息")
-                            .on_click(cx.listener(|chat, _, _, cx| chat.send_prompt("帮我安排一个合适的休息", cx)))))
+                        .child(div().id("review-today").cursor_pointer().rounded_md().bg(accent.opacity(0.16)).px_3().py_2().text_size(px(12.)).child(t("回顾今天", "Review today"))
+                            .on_click(cx.listener(move |chat, _, _, cx| chat.send_prompt(t("回顾一下今天的工作和进展", "Review my work and progress today"), cx))))
+                        .child(div().id("plan-rest").cursor_pointer().rounded_md().bg(text.opacity(0.06)).px_3().py_2().text_size(px(12.)).child(t("帮我安排休息", "Plan a break"))
+                            .on_click(cx.listener(move |chat, _, _, cx| chat.send_prompt(t("帮我安排一个合适的休息", "Help me plan a good break"), cx)))))
             ))
             .child(messages)
             .when(!self.error.is_empty(), |element| element.child(div().id("chat-error").max_h(px(40.)).overflow_y_scroll().text_color(rgb(0xe8a46e)).text_sm().child(self.error.clone())))
@@ -256,7 +264,7 @@ impl Render for Chat {
             .child(div().flex().justify_between().items_center()
                 .child(div().text_sm().text_color(muted).child(emotion))
                 .child(div().id("send").cursor_pointer().px_4().py_2().rounded_md().bg(accent.opacity(0.22))
-                    .child(if self.busy { "处理中…" } else { "发送" }).on_click(cx.listener(|chat, _, _, cx| chat.send(cx)))))
+                    .child(if self.busy { t("处理中…", "Working…") } else { t("发送", "Send") }).on_click(cx.listener(|chat, _, _, cx| chat.send(cx)))))
             .into_any_element()
     }
 }
