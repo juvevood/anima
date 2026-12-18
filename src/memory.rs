@@ -406,14 +406,17 @@ pub fn open_window() {
     }
 
     gpui_platform::application().run(|cx: &mut App| {
-        if let Err(error) = cx.open_window(WindowOptions {
+        let opening = cx.open_window(WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds { origin: point(px(0.), px(0.)), size: Size::new(px(700.), px(550.)) })),
             app_id: Some("anima-memory".into()),
             ..Default::default()
-        }, |window, cx| { let focus = cx.focus_handle(); focus.focus(window,cx); cx.new(|_| MemoryView { filter: "", focus, input: String::new(), marked: None, selection: 0..0, editing: None, pending_delete: None, error: String::new(), entries: list().unwrap_or_default(), habits_summary: habits() }) }) {
-            eprintln!("Anima: {error}");
-            cx.quit();
-        }
+        }, |window, cx| { let focus = cx.focus_handle(); focus.focus(window,cx); cx.new(|_| MemoryView { filter: "", focus, input: String::new(), marked: None, selection: 0..0, editing: None, pending_delete: None, error: String::new(), entries: list().unwrap_or_default(), habits_summary: habits() }) });
+        cx.spawn(async move |cx| {
+            if let Err(error) = opening.await {
+                eprintln!("Anima: {error}");
+                let _ = cx.update(|cx| cx.quit());
+            }
+        }).detach();
     });
 }
 

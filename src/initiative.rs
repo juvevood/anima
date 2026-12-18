@@ -295,7 +295,8 @@ mod tests {
 
     #[test]
     fn focus_uses_only_today_and_ignores_stale_or_future_results() {
-        let now = Local::now();
+        use chrono::Timelike;
+        let now = Local::now().with_hour(12).unwrap().with_minute(0).unwrap().with_second(0).unwrap();
         let mut rows = vec![record(now, 7300, "failed", "old"), record(now, -60, "done", "future"),
             record(now, 90000, "focus", "60")];
         rows.extend((0..59).map(|_| record(now, 0, "focus", "60")));

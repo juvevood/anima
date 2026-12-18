@@ -1,8 +1,9 @@
-{pkgs, lib}:
+{pkgs, lib, rust-bin}:
 let
+  toolchain = rust-bin.stable."1.100.0".default;
   rustPlatform = pkgs.makeRustPlatform {
-    cargo = pkgs.rust-bin.nightly.latest.cargo;
-    rustc = pkgs.rust-bin.nightly.latest.rustc;
+    cargo = toolchain;
+    rustc = toolchain;
   };
 in
 rustPlatform.buildRustPackage {

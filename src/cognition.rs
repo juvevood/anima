@@ -71,7 +71,10 @@ impl Profile {
     }
 
     fn prompt(&self) -> String {
-        let language = crate::language::current();
+        self.prompt_in(crate::language::current())
+    }
+
+    fn prompt_in(&self, language: crate::language::Language) -> String {
         if !language.is_chinese() {
             return format!(concat!(
                 "You are the user's desktop AI companion, named {}. Address the user as {}. Your personality is {}. ",
@@ -539,7 +542,7 @@ mod tests {
         let lover = Profile::from_config(&json!({"personality":"lover"}));
         let partner = Profile::from_config(&json!({"personality":"partner"}));
         assert_eq!(lover.style, partner.style);
-        let prompt = lover.prompt();
+        let prompt = lover.prompt_in(crate::language::Language::Chinese);
         for principle in ["接住情绪", "安静和简短回应", "现实中的关系", "不声称自己拥有人类意识", "不从进程或空闲时间推断用户情绪"] {
             assert!(prompt.contains(principle));
         }

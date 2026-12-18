@@ -410,21 +410,21 @@ pub fn show_card(mood: &str, title: &str, body: &str, reason: &str, timeout: u64
                 cx.new(|_| card)
             },
         );
-        let window = match window {
+        cx.spawn(async move |cx| {
+        let window = match window.await {
             Ok(window) => window,
             Err(error) => {
             eprintln!("Anima: {error}");
             status.store(4, Ordering::Relaxed);
-            cx.quit();
+            let _ = cx.update(|cx| cx.quit());
             return;
             }
         };
         if timeout > 0 {
-            cx.spawn(async move |cx| {
-                cx.background_executor().timer(Duration::from_millis(timeout)).await;
-                let _ = cx.update(|cx| window.update(cx, |card, _, cx| card.close(0, cx)));
-            }).detach();
+            cx.background_executor().timer(Duration::from_millis(timeout)).await;
+            let _ = cx.update(|cx| window.update(cx, |card, _, cx| card.close(0, cx)));
         }
+        }).detach();
     });
     // Avoid mapping the reply while the notification layer is fading out.
     let code = result.load(Ordering::Relaxed);

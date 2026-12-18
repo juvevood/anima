@@ -2,6 +2,7 @@
   description = "Anima - native Wayland desktop companion";
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
   inputs.rust-overlay.url = "github:oxalica/rust-overlay";
+  inputs.rust-overlay.inputs.nixpkgs.follows = "nixpkgs";
   outputs = {nixpkgs, rust-overlay, ...}: {
     packages = nixpkgs.lib.genAttrs ["x86_64-linux" "aarch64-linux"] (system: let
       pkgs = import nixpkgs {
@@ -13,6 +14,6 @@
       inherit anima;
       default = anima;
     });
-    homeManagerModules.default = import ./default.nix;
+    homeManagerModules.default = args: import ./default.nix (args // { inherit rust-overlay; });
   };
 }

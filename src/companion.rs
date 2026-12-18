@@ -297,7 +297,7 @@ pub fn open(topic_key: Option<String>, compact: bool) {
                 ..Default::default()
             });
         }
-        if let Err(error) = cx.open_window(options, move |window, cx| {
+        let opening = cx.open_window(options, move |window, cx| {
             if compact { window.resize(reply_size()); }
             let focus = cx.focus_handle();
             focus.focus(window, cx);
@@ -326,10 +326,13 @@ pub fn open(topic_key: Option<String>, compact: bool) {
                     messages, conversation, blink: None, caret_visible: true, busy: false, error: String::new(),
                 }
             })
-        }) {
-            eprintln!("Anima: {error}");
-            cx.quit();
-        }
+        });
+        cx.spawn(async move |cx| {
+            if let Err(error) = opening.await {
+                eprintln!("Anima: {error}");
+                let _ = cx.update(|cx| cx.quit());
+            }
+        }).detach();
     });
 }
 

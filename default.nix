@@ -1,5 +1,6 @@
-{pkgs, lib, ...}: let
-  anima = pkgs.callPackage ./package.nix {};
+{pkgs, lib, rust-overlay, ...}: let
+  rust-bin = (pkgs.extend rust-overlay.overlays.default).rust-bin;
+  anima = pkgs.callPackage ./package.nix { inherit rust-bin; };
 in {
   home.packages = [anima];
   xdg.desktopEntries.anima = {
