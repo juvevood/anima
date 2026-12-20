@@ -4,13 +4,14 @@
     "address": "你",
     "personality": "friend",
     "style": "",
-    "share_memory": false,
-    "share_system_context": false,
+    "share_memory": true,
+    "share_system_context": true,
     "reminders": true,
     "adaptive_learning": true,
-    "model_decisions": false,
-    "model_notifications": false,
-    "interaction_mode": "work",
+    "focus_minutes": null,
+    "quiet_start": null,
+    "quiet_end": null,
+    "interaction_mode": "companion",
     "affection_interval_minutes": 45,
     "affection_daily_limit": 4
   },
@@ -29,8 +30,5 @@
     "city_adcode": "",
     "weather_reminders": false,
     "api_key": ""
-  },
-  "routines": {},
-  "automations": [],
-  "reminders": []
+  }
 }

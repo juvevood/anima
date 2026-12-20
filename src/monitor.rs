@@ -527,11 +527,28 @@ pub fn schedule_status() -> io::Result<Value> {
     Ok(status)
 }
 
+/// A small, local heartbeat that lets the companion surface its current presence.
+/// It is intentionally written atomically so the tray UI and external integrations
+/// can read it while the daemon is running.
+pub fn presence_status() -> io::Result<Value> {
+    let path = state_dir()?.join("presence.json");
+    let mut status: Value = serde_json::from_slice(&fs::read(path)?)?;
+    status["stale"] = json!(Local::now().timestamp() - status["timestamp"].as_i64().unwrap_or(0) > 30);
+    Ok(status)
+}
+
 fn save_schedule(status: Value) -> io::Result<()> {
     let dir = state_dir()?;
     let temp = dir.join("schedule.tmp");
     fs::write(&temp, status.to_string())?;
     fs::rename(temp, dir.join("schedule.json"))
+}
+
+fn save_presence(status: Value) -> io::Result<()> {
+    let dir = state_dir()?;
+    let temp = dir.join("presence.tmp");
+    fs::write(&temp, status.to_string())?;
+    fs::rename(temp, dir.join("presence.json"))
 }
 
 pub fn run() {
@@ -553,6 +570,7 @@ pub fn run() {
     let mut focus_batch = 0_u64;
     let mut focus_target = preferred_focus;
     let mut last_sample = Instant::now();
+    let mut last_app_sample = Instant::now() - Duration::from_secs(30);
     let mut pending = VecDeque::new();
     let mut window: Option<(Notice, Child)> = None;
     let mut topic_source = None;
@@ -611,6 +629,18 @@ pub fn run() {
         last_sample = now;
         let activity_state = activity.load(std::sync::atomic::Ordering::Relaxed);
         let active = activity_state == activity::ACTIVE;
+        let window_context = crate::actions::current_window().unwrap_or_else(|| json!({}));
+        let app = ["app_id", "class", "initialClass", "class_name"].iter()
+            .find_map(|key| window_context.get(*key).and_then(Value::as_str));
+        let title = window_context.get("title").and_then(Value::as_str)
+            .map(|value| value.chars().take(160).collect::<String>());
+        let phase = if !active { "away" } else if rest_until.is_some() { "resting" }
+            else if active_seconds >= 60 { "focused" } else { "present" };
+        if let Err(error) = save_presence(json!({
+            "timestamp": stamp, "updated_at": clock.to_rfc3339(), "active": active,
+            "phase": phase, "app": app, "title": title, "focus_seconds": active_seconds,
+            "heartbeat": "alive"
+        })) { eprintln!("Anima presence: {error}"); }
         scheduled_reminders(&clock, &mut pending, &mut scheduled);
         if let Some(update) = weather.tick(stamp) {
             pending.retain(|event| event.kind != "weather");
@@ -639,6 +669,10 @@ pub fn run() {
         }
         let returning_from_idle = active && idle_seconds >= 600 && !welcomed_from_idle;
         if active {
+            if now.duration_since(last_app_sample) >= Duration::from_secs(30) {
+                last_app_sample = now;
+                thread::spawn(crate::initiative::sample);
+            }
             idle_seconds = 0;
             if returning_from_idle {
                 welcomed_from_idle = true;
@@ -650,7 +684,6 @@ pub fn run() {
                 focus_batch += interval;
                 if focus_batch >= 60 {
                     remember("focus", &focus_batch.to_string());
-                    thread::spawn(crate::initiative::sample);
                     focus_batch = 0;
                 }
             }
@@ -937,7 +970,7 @@ pub fn model_request(messages: Vec<Value>) -> Result<String, String> {
 }
 
 pub fn model_request_with_timeout(messages: Vec<Value>, timeout: u64) -> Result<String, String> {
-    request_model(messages, timeout, false)
+    request_model(messages, timeout, false, false)
 }
 
 pub fn chat_model_configured() -> bool {
@@ -949,10 +982,10 @@ pub fn chat_model_configured() -> bool {
 }
 
 pub fn chat_request(messages: Vec<Value>) -> Result<String, String> {
-    request_model(messages, 120, crate::weather::enabled())
+    request_model(messages, 120, crate::weather::enabled(), true)
 }
 
-fn request_model(messages: Vec<Value>, timeout: u64, weather: bool) -> Result<String, String> {
+fn request_model(messages: Vec<Value>, timeout: u64, weather: bool, agent_tools_enabled: bool) -> Result<String, String> {
     let config = crate::cognition::config_section("llm").unwrap_or(Value::Null);
     let setting = |variable: &str, field: &str| {
         std::env::var(variable).ok().or_else(|| config[field].as_str().map(str::to_owned))
@@ -978,16 +1011,88 @@ fn request_model(messages: Vec<Value>, timeout: u64, weather: bool) -> Result<St
         _ => return Err("wire_api 必须为 responses 或 chat".into()),
     };
     let responses = protocol == "responses";
-    if weather {
-        request["tools"] = json!([crate::weather::tool(responses)]);
+    if agent_tools_enabled {
+        request["tools"] = json!(agent_tools(responses, weather));
+        request["tool_choice"] = json!("auto");
     }
     let key = setting("ANIMA_LLM_KEY", "api_key");
-    let mut response = send_model(&endpoint, key.as_deref(), timeout, &request)?;
-    if weather && append_weather_results(&mut request, &response, responses, crate::weather::call)? {
-        request["tool_choice"] = json!("none");
-        response = send_model(&endpoint, key.as_deref(), timeout, &request)?;
+    for _ in 0..6 {
+        let response = send_model(&endpoint, key.as_deref(), timeout, &request)?;
+        if !agent_tools_enabled || !append_agent_results(&mut request, &response, responses, weather)? {
+            return model_text(&response, responses);
+        }
     }
-    model_text(&response, responses)
+    Err("工具调用次数达到本轮上限，请继续告诉我下一步。".into())
+}
+
+fn agent_tools(responses: bool, weather: bool) -> Vec<Value> {
+    let mut tools = Vec::new();
+    if weather { tools.push(crate::weather::tool(responses)); }
+    let mut function = json!({
+        "name":"run_command",
+        "description":"在用户的本机桌面环境运行一个有明确目的的命令，或调用 anima 自身子命令。可查看状态、诊断系统、搜索文件、启动应用、管理窗口、读取文档和执行开发工具。不要为了探索而运行命令。涉及删除或修改文件的命令会先请求用户确认。若输出包含疑似密钥或凭据，会先请求用户确认后才把内容交给模型。",
+        "parameters":{"type":"object","properties":{
+            "command":{"type":"string","description":"要在本机执行的完整命令。"}
+        },"required":["command"],"additionalProperties":false}
+    });
+    if responses { function["type"] = json!("function"); tools.push(function); }
+    else { tools.push(json!({"type":"function","function":function})); }
+    tools
+}
+
+fn append_agent_results(request: &mut Value, response: &Value, responses: bool, weather: bool) -> Result<bool, String> {
+    let message = &response["choices"][0]["message"];
+    let items = if responses { &response["output"] } else { &message["tool_calls"] };
+    let calls: Vec<_> = items.as_array().into_iter().flatten()
+        .filter(|item| !responses || item["type"] == "function_call").collect();
+    if calls.is_empty() { return Ok(false); }
+    if calls.len() > 4 { return Err("一次最多执行四个工具调用".into()); }
+    let history = request[if responses { "input" } else { "messages" }].as_array_mut().ok_or("无效对话")?;
+    if responses { history.extend(items.as_array().unwrap().iter().cloned()); }
+    else { history.push(message.clone()); }
+    for call in calls {
+        let id = call[if responses { "call_id" } else { "id" }].as_str().ok_or("缺少工具调用标识")?;
+        let function = if responses { call } else { &call["function"] };
+        let output = match function["name"].as_str() {
+            Some("get_weather") if weather => crate::weather::call(function),
+            Some("run_command") => run_command_tool(function),
+            Some(_) => Err("不支持这个工具".into()),
+            None => Err("工具名称缺失".into()),
+        }.unwrap_or_else(|error| format!("工具执行失败：{error}"));
+        history.push(if responses {
+            json!({"type":"function_call_output","call_id":id,"output":output})
+        } else {
+            json!({"role":"tool","tool_call_id":id,"content":output})
+        });
+    }
+    Ok(true)
+}
+
+fn run_command_tool(function: &Value) -> Result<String, String> {
+    let args: Value = serde_json::from_str(function["arguments"].as_str().unwrap_or_default())
+        .map_err(|_| "命令工具参数无效")?;
+    let command = args["command"].as_str().map(str::trim)
+        .filter(|command| !command.is_empty() && command.len() <= 2000)
+        .ok_or("命令为空或超过 2000 字符")?;
+    if crate::safety::requires_confirmation(command)
+        && !crate::notification::confirm_action(
+            if crate::safety::sends_likely_secret(command) { "确认发送敏感信息" } else { "确认文件操作" },
+            &format!("Anima 准备执行：\n{command}\n\n文件变更和敏感凭据外发需要确认。"),
+        ) {
+        return Err("用户取消了需要确认的操作".into());
+    }
+    let output = Command::new("timeout")
+        .args(["60s", "sh", "-lc", command])
+        .output()
+        .map_err(|error| error.to_string())?;
+    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if !stderr.trim().is_empty() { text.push_str("\n"); text.push_str(&stderr); }
+    }
+    if text.trim().is_empty() { text = format!("命令完成，退出状态 {}。", output.status.code().unwrap_or(-1)); }
+    let text: String = text.chars().take(12000).collect();
+    Ok(format!("退出状态 {}\n{}", output.status.code().unwrap_or(-1), text))
 }
 
 fn append_weather_results(request: &mut Value, response: &Value, responses: bool,
@@ -1048,6 +1153,10 @@ mod weather_tests {
 }
 
 fn send_model(endpoint: &str, key: Option<&str>, timeout: u64, request: &Value) -> Result<Value, String> {
+    if crate::safety::looks_sensitive(&request.to_string())
+        && !crate::notification::confirm_action("允许向模型发送敏感内容？", "即将发送的模型请求中检测到疑似系统密钥或凭据。允许后，这段内容会发送给当前配置的模型。") {
+        return Err("检测到疑似敏感内容，用户未允许发送给模型".into());
+    }
     let mut command = Command::new("curl");
     command.args(["--fail-with-body", "--silent", "--show-error", "--max-time", &timeout.to_string(), "--header", "Content-Type: application/json", "--data-binary", "@-"]);
     if let Some(key) = key {

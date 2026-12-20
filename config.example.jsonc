@@ -1,0 +1,46 @@
+{
+  // persona 控制 Anima 的称呼、语气、主动陪伴和本地信息共享。
+  "persona": {
+    "name": "Anima",                 // 显示名称。
+    "address": "你",                 // 对用户的称呼。
+    "personality": "friend",         // friend、partner/lover、family、colleague、butler。
+    "style": "",                     // 额外风格描述，可留空。
+    "share_memory": true,             // 默认让模型参考已保存的偏好、目标和记忆，可设为 false。
+    "share_system_context": true,     // 默认让模型参考当前应用、任务和活跃摘要，可设为 false。
+    "reminders": true,                // 是否启用主动提醒和休息提醒。
+    "adaptive_learning": true,        // 是否根据反馈调整话题顺序和主动关怀间隔。
+    "focus_minutes": null,            // 专注多久提醒休息，15–180，null 为自适应。
+    "quiet_start": null,              // 免打扰开始小时，0–23，null 为默认晚间时段。
+    "quiet_end": null,                // 免打扰结束小时，0–23。
+    "interaction_mode": "companion", // companion、work、quiet。默认是 companion。
+    "affection_interval_minutes": 45, // 主动关怀最短间隔，15–240 分钟。
+    "affection_daily_limit": 4        // 每天主动关怀上限，0–12。
+  },
+
+  // llm 是聊天和模型决策接口。api_key 只保存在本机，不要提交到 Git。
+  "llm": {
+    "url": "https://api.example.com/v1", // OpenAI 兼容接口地址。
+    "wire_api": "chat",                  // chat 或 responses。
+    "model": "your-model",               // 模型名称。
+    "api_key": ""                        // API 密钥，可留空以使用本地规则。
+  },
+
+  // embedding 用于本地记忆的语义检索。未配置时仍可使用普通关键词搜索。
+  "embedding": {
+    "url": "https://api.example.com/v1",
+    "model": "your-embedding-model",
+    "api_key": ""
+  },
+
+  // amap 用于天气查询和天气提醒。weather_reminders 需要城市编码和 API 密钥。
+  "amap": {
+    "city_adcode": "",       // 六位行政区编码，例如成都 510100。
+    "weather_reminders": false,
+    "api_key": ""
+  }
+
+  // 固定 routines、automations 和 reminders 不需要配置。
+  // Anima 会综合时间、桌面活动、工作状态、任务结果、系统状态、
+  // 用户反馈和陪伴节奏决定是否互动。情绪只用于调整表达方式，
+  // 不会把推测出的用户情绪当成事实或提醒依据。
+}

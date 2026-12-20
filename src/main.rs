@@ -10,6 +10,7 @@ mod memory;
 mod notification;
 mod weather;
 mod language;
+mod safety;
 
 use std::{env, process::{Command, ExitCode}};
 
@@ -24,6 +25,10 @@ fn main() -> ExitCode {
         Some("schedule-status") => match monitor::schedule_status() {
             Ok(status) => println!("{}", serde_json::to_string_pretty(&status).unwrap()),
             Err(error) => { eprintln!("暂无调度状态，请确认新版后台已启动：{error}"); return ExitCode::FAILURE; }
+        },
+        Some("presence") => match monitor::presence_status() {
+            Ok(status) => println!("{}", serde_json::to_string_pretty(&status).unwrap()),
+            Err(error) => { eprintln!("暂无 presence 状态，请先启动 anima daemon：{error}"); return ExitCode::FAILURE; }
         },
         Some("reply") => companion::open(args.get(1).cloned()),
         Some("initiative") => {
@@ -52,6 +57,15 @@ fn main() -> ExitCode {
         },
         Some("companion") if args.len() >= 5 => return ExitCode::from(notification::show_card(&args[1], &args[2], &args[3], &args[4], 18000, args[5..].to_vec()) as u8),
         Some("run") if args.len() > 1 => {
+            let requested = format!("run {}", args[1..].join(" "));
+            if safety::requires_confirmation(&requested)
+                && !notification::confirm_action(
+                    if safety::sends_likely_secret(&requested) { "确认发送敏感信息" } else { "确认文件操作" },
+                    &format!("Anima 准备运行：\n{}", args[1..].join(" ")),
+                ) {
+                eprintln!("已取消需要确认的操作");
+                return ExitCode::FAILURE;
+            }
             let source = if env::var_os("ZED_WORKTREE_ROOT").is_some() { "Zed" } else { "终端" };
             let label = crate::initiative::task_name(&args[1]);
             monitor::remember("task-started", &format!("{source} · {label}"));
@@ -148,8 +162,8 @@ fn main() -> ExitCode {
         },
         Some("notifications") => if let Err(error) = bus::run() { eprintln!("Anima: {error}"); return ExitCode::FAILURE; },
         Some("popup") if args.len() >= 6 => return ExitCode::from(notification::popup(&args[1], &args[2], &args[3], &args[4], args[5].parse().unwrap_or(8000), args[6..].to_vec()) as u8),
-        Some("ask") if args.len() > 1 => match actions::execute(&args[1..].join(" ")) {
-            Ok(_) => notification::show("joy", "好啦", "已经帮你处理好了。", "Anima"),
+        Some("ask") if args.len() > 1 => match cognition::chat(&args[1..].join(" ")) {
+            Ok(answer) => { println!("{answer}"); notification::show("calm", "我在", &answer, "Anima 对话"); },
             Err(error) => { notification::show("care", "我们再确认一下", &error, "Anima"); return ExitCode::FAILURE; }
         },
         Some("show") if args.len() == 5 => notification::show(&args[1], &args[2], &args[3], &args[4]),
@@ -160,7 +174,7 @@ fn main() -> ExitCode {
         },
         Some("demo") => notification::show("care", "该歇一会儿啦", "今天也很努力呢。起来喝杯水，放松一下肩膀吧。", "专注陪伴"),
         _ => {
-            eprintln!("用法: anima search | daemon | demo | review | weather [城市名或编码] [--forecast] | run <程序> [参数] | chat <消息> | chat-reset | recall [关键词] | plan <桌面目标> | diagnose | habits | suggestions | routine [名称] | done <任务> | failed <任务> | ask <指令> | show <情绪> <标题> <正文> <指标>");
+            eprintln!("用法: anima search | daemon | presence | demo | review | weather [城市名或编码] [--forecast] | run <程序> [参数] | chat <消息> | chat-reset | recall [关键词] | plan <桌面目标> | diagnose | habits | suggestions | routine [名称] | done <任务> | failed <任务> | ask <指令> | show <情绪> <标题> <正文> <指标>");
             return ExitCode::FAILURE;
         }
     }

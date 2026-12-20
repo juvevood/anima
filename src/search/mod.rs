@@ -1,7 +1,7 @@
 mod index;
 pub fn warm_cache() { index::warm_cache(); }
 
-use gpui::{App, Bounds, Context, ElementInputHandler, EntityInputHandler, FocusHandle, KeyDownEvent, MouseButton, Pixels, Point, Size, TextAlign, TextRun, UTF16Selection, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, canvas, div, fill, font, layer_shell::*, point, prelude::*, px, rgb};
+use gpui::{App, Bounds, Context, ElementInputHandler, EntityInputHandler, FocusHandle, FontWeight, KeyDownEvent, MouseButton, Pixels, Point, Size, TextAlign, TextRun, UTF16Selection, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, canvas, div, fill, font, layer_shell::*, point, prelude::*, px, rgb};
 use index::{Entry, Index};
 use std::{io, ops::Range, os::unix::net::UnixDatagram, sync::{Arc, atomic::Ordering}, time::Duration};
 
@@ -108,7 +108,9 @@ impl Render for Search {
         let base = rgb(background);
         let text = rgb(foreground);
         let accent = rgb(0x7fa38d);
-        let muted = base.blend(text.opacity(0.65));
+        // Keep secondary text bright enough for Wayland fractional scaling. The
+        // previous 65% blend looked washed out and became fuzzy in screenshots.
+        let muted = base.blend(text.opacity(0.82));
         let input = if self.input.is_empty() { "搜索应用、文件、文件夹、命令、脚本或日志…".to_owned() } else { self.input.clone() };
         let line = window.text_system().shape_line(input.into(), px(20.), &[TextRun { len: if self.input.is_empty() { "搜索应用、文件、文件夹、命令、脚本或日志…".len() } else { self.input.len() }, font: font("Noto Sans CJK SC"), color: if self.input.is_empty() { muted.into() } else { text.into() }, background_color: None, underline: None, strikethrough: None }], None);
         let focus = self.focus.clone();
@@ -116,13 +118,13 @@ impl Render for Search {
         let selection = self.selection.clone();
         let mut results = div().id("results").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.scroll).flex().flex_col().gap_1();
         for (i, entry) in self.results.iter().enumerate() {
-            results = results.child(div().id(i).flex_none().px_3().py_2().rounded_md().bg(if i == self.selected { accent.opacity(0.2) } else { base.opacity(0.) })
+            results = results.child(div().id(i).flex_none().px_3().py_2().rounded_md().bg(if i == self.selected { accent.opacity(0.24) } else { base.opacity(0.) })
                 .cursor_pointer().on_click(cx.listener(move |this, _, _, cx| { this.selected = i; cx.notify(); }))
                 .child(div().flex().items_center().gap_3().child(div().w(px(28.)).h(px(28.)).flex().items_center().justify_center().child(
-                    entry.icon.as_ref().map(|path| gpui::img(std::path::PathBuf::from(path)).w(px(24.)).h(px(24.)).into_any_element())
-                        .unwrap_or_else(|| div().text_size(px(20.)).child(type_icon(entry)).into_any_element())))
-                    .child(div().flex_1().min_w_0().child(div().flex().justify_between().child(entry.name.clone()).child(div().text_sm().text_color(muted).child(entry.kind.label())))
-                        .child(div().text_size(px(11.)).text_color(muted).overflow_hidden().whitespace_nowrap().child(format!("{}  ·  {}", entry.action, entry.detail))))));
+                    entry.icon.as_ref().map(|path| gpui::img(std::path::PathBuf::from(path)).w(px(30.)).h(px(30.)).into_any_element())
+                        .unwrap_or_else(|| div().text_size(px(23.)).child(type_icon(entry)).into_any_element())))
+                    .child(div().flex_1().min_w_0().child(div().flex().justify_between().child(div().text_size(px(16.)).font_weight(FontWeight::MEDIUM).child(entry.name.clone())).child(div().text_size(px(13.)).text_color(muted).child(entry.kind.label())))
+                        .child(div().text_size(px(13.)).line_height(px(18.)).text_color(muted).overflow_hidden().whitespace_nowrap().child(format!("{}  ·  {}", entry.action, entry.detail))))));
         }
         let result_count = self.results.len();
         if result_count == 0 && !self.input.trim().is_empty() {
@@ -130,7 +132,7 @@ impl Render for Search {
         }
         div().size_full().p_1().child(div().size_full().rounded_xl().border_1().border_color(accent.opacity(0.5)).bg(base).text_color(text).font_family("Noto Sans CJK SC").p_4().flex().flex_col().gap_3()
             .track_focus(&self.focus).on_key_down(cx.listener(Self::key))
-            .child(div().flex().justify_between().text_sm().text_color(muted).child("Anima 搜索").child("Alt+F"))
+            .child(div().flex().justify_between().text_size(px(15.)).font_weight(FontWeight::MEDIUM).text_color(muted).child("Anima 搜索").child("Alt+F"))
             .child(div().id("query").p_3().rounded_lg().bg(text.opacity(0.04)).on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.focus.focus(window, cx)))
                 .child(canvas(|_, _, _| (), move |bounds, _, window, cx| {
                     window.handle_input(&focus, ElementInputHandler::new(bounds, entity), cx);
@@ -146,7 +148,7 @@ impl Render for Search {
                 }).w_full().h(px(28.))))
             .child(results)
             .when(!self.error.is_empty(), |el| el.child(div().text_sm().text_color(rgb(0xe8a46e)).child(self.error.clone())))
-            .child(div().text_size(px(11.)).text_color(muted).child("↑ ↓ 选择    Enter 执行    Tab 补全路径    Esc 关闭"))
+            .child(div().text_size(px(12.)).text_color(muted).child("↑ ↓ 选择    Enter 执行    Tab 补全路径    Esc 关闭"))
             )
     }
 }

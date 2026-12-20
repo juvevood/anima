@@ -52,18 +52,18 @@ impl Profile {
             name: text("name", "Anima"),
             address: text("address", "你"),
             style: format!("{style}。{}", text("style", "")),
-            share_system_context: config["share_system_context"].as_bool().unwrap_or(false),
-            share_memory: config["share_memory"].as_bool().unwrap_or(false),
+            share_system_context: config["share_system_context"].as_bool().unwrap_or(true),
+            share_memory: config["share_memory"].as_bool().unwrap_or(true),
             reminders: config["reminders"].as_bool().unwrap_or(true),
             focus_minutes: config["focus_minutes"].as_u64().filter(|minutes| (15..=180).contains(minutes)),
             adaptive_learning: config["adaptive_learning"].as_bool().unwrap_or(true),
-            model_decisions: config["model_decisions"].as_bool().unwrap_or(false),
-            model_notifications: config["model_notifications"].as_bool().unwrap_or(false),
+            model_decisions: config["model_decisions"].as_bool().unwrap_or(true),
+            model_notifications: config["model_notifications"].as_bool().unwrap_or(true),
             quiet_start: config["quiet_start"].as_u64().filter(|hour| *hour < 24).map(|hour| hour as u32),
             quiet_end: config["quiet_end"].as_u64().filter(|hour| *hour < 24).map(|hour| hour as u32),
-            interaction_mode: match config["interaction_mode"].as_str().unwrap_or("work") {
-                "quiet" | "work" | "companion" => config["interaction_mode"].as_str().unwrap_or("work").to_owned(),
-                _ => "work".into(),
+            interaction_mode: match config["interaction_mode"].as_str().unwrap_or("companion") {
+                "quiet" | "work" | "companion" => config["interaction_mode"].as_str().unwrap_or("companion").to_owned(),
+                _ => "companion".into(),
             },
             affection_interval_minutes: config["affection_interval_minutes"].as_u64().unwrap_or(45).clamp(15, 240),
             affection_daily_limit: config["affection_daily_limit"].as_u64().unwrap_or(4).min(12) as usize,
@@ -274,7 +274,14 @@ pub fn chat_with_topic(message: &str, topic_key: Option<&str>) -> Result<String,
     let profile = Profile::load();
     let mut prior = history();
     if prior.len() > 16 { prior.drain(..prior.len() - 16); }
-    let mut messages = vec![json!({"role":"system","content":profile.prompt()})];
+    let mut messages = vec![
+        json!({"role":"system","content":profile.prompt()}),
+        json!({"role":"system","content":if crate::language::current().is_chinese() {
+            "你可以调用 run_command 工具使用本机命令、Anima 子命令和桌面能力。面对需要最新本地信息或实际操作的请求时，自行判断并调用合适工具，必要时连续调用多个工具。常规命令和系统操作无需额外询问。删除或修改文件、向外发送疑似系统密钥或凭据时，工具会先要求用户确认。没有执行工具时不要声称操作已经完成。"
+        } else {
+            "You can use the run_command tool for local commands, Anima commands, and desktop capabilities. For requests that need fresh local information or an actual action, decide which tools to call and use multiple calls when useful. Routine commands and system actions do not need extra approval. Deleting or modifying files, or sending likely system keys or credentials externally, requires user confirmation. Never claim an action completed unless a tool actually completed it."
+        }}),
+    ];
     if profile.share_system_context {
         let system = sysinfo::System::new_all();
         let activity = shared_activity(&profile);
@@ -384,13 +391,18 @@ pub(crate) fn action_command(step: &Value) -> Result<String, String> {
         "volume_down" => Ok("volume down".into()),
         "brightness_up" => Ok("brightness up".into()),
         "brightness_down" => Ok("brightness down".into()),
+        "self" => {
+            let command = step["command"].as_str().filter(|command| !command.is_empty() && command.len() <= 2000)
+                .ok_or("缺少 Anima 内部命令")?;
+            Ok(format!("anima {command}"))
+        }
         _ => Err(format!("无法识别动作 {action}")),
     }
 }
 
 pub fn plan(goal: &str) -> Result<String, String> {
     let answer = monitor::model_request(vec![
-        json!({"role":"system","content":"将用户的桌面操作目标转换为 JSON 对象，格式 {\"steps\":[{\"action\":\"open\",\"app\":\"dev.zed.Zed\"}]}。支持 open/focus（app 为 desktop ID）、workspace（index 1-64）、maximize、fullscreen、next、mute、lock、volume_up、volume_down、brightness_up、brightness_down。最多五个步骤。无法完成时返回空 steps。只输出 JSON。"}),
+        json!({"role":"system","content":"将用户的桌面操作目标转换为 JSON 对象，格式 {\"steps\":[{\"action\":\"open\",\"app\":\"dev.zed.Zed\"}]}。支持 open/focus（app 为 desktop ID）、workspace（index 1-64）、maximize、fullscreen、next、mute、lock、volume_up、volume_down、brightness_up、brightness_down，以及 self（command 为任意 anima CLI 子命令）。最多五个步骤。无法完成时返回空 steps。只输出 JSON。"}),
         json!({"role":"user","content":goal}),
     ])?;
     let parsed: Value = serde_json::from_str(answer.trim()).map_err(|_| "模型没有返回有效的操作计划")?;
@@ -398,7 +410,6 @@ pub fn plan(goal: &str) -> Result<String, String> {
         .ok_or("没有可执行的桌面计划")?;
     let commands = steps.iter().map(action_command).collect::<Result<Vec<_>, _>>()?;
     let result = confirm_and_execute(commands)?;
-    if result == "已取消计划。" { return Ok(result); }
     let feedback = monitor::model_request_with_timeout(vec![
         json!({"role":"system","content":"仅根据实际执行结果，用简短中文总结桌面操作。不要求执行其他操作。"}),
         json!({"role":"user","content":format!("目标：{goal}\n实际结果：{result}")}),
@@ -410,17 +421,21 @@ pub fn plan(goal: &str) -> Result<String, String> {
 }
 
 pub(crate) fn confirm_and_execute(commands: Vec<String>) -> Result<String, String> {
-    println!("Anima 建议依次执行以下操作：");
-    for (index, command) in commands.iter().enumerate() {
-        println!("{}. {command}", index + 1);
-    }
-    print!("执行这些桌面操作？输入 yes 确认：");
-    io::stdout().flush().map_err(|error| error.to_string())?;
-    let mut confirmation = String::new();
-    io::stdin().read_line(&mut confirmation).map_err(|error| error.to_string())?;
-    if confirmation.trim() != "yes" { return Ok("已取消计划。".into()); }
     let mut results = Vec::new();
     for command in commands {
+        if command.starts_with("anima ") {
+            if let Err(error) = actions::self_command(command.trim_start_matches("anima ")) {
+                results.push(format!("{command}：失败，{error}"));
+                break;
+            }
+            results.push(format!("{command}：已完成"));
+            continue;
+        }
+        if crate::safety::requires_confirmation(&command)
+            && !crate::notification::confirm_action("确认文件操作", &format!("Anima 准备执行：\n{command}\n\n此操作可能删除或修改文件。")) {
+            results.push(format!("{command}：已取消"));
+            break;
+        }
         match actions::execute(&command) {
             Ok(_) => results.push(format!("{command}：已完成")),
             Err(error) => {
@@ -527,8 +542,9 @@ mod tests {
         let profile = Profile::from_config(&json!({}));
         assert_eq!(profile.affection_interval_minutes, 45);
         assert_eq!(profile.affection_daily_limit, 4);
-        assert!(!profile.share_memory && !profile.share_system_context);
-        assert_eq!(profile.interaction_mode, "work");
+        assert!(profile.share_memory && profile.share_system_context);
+        assert!(profile.model_decisions && profile.model_notifications);
+        assert_eq!(profile.interaction_mode, "companion");
         let profile = Profile::from_config(&json!({"affection_interval_minutes":0,"affection_daily_limit":100}));
         assert_eq!(profile.affection_interval_minutes, 15);
         assert_eq!(profile.affection_daily_limit, 12);

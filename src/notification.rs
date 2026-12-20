@@ -172,6 +172,13 @@ pub(crate) fn theme() -> (u32, u32) {
 // Internal result for the pulse shortcut; callers still receive a normal dismissal.
 const REPLY_WITHOUT_TOPIC: i32 = -1;
 
+/// Present a single explicit approval request. Only the affirmative button
+/// returns true. Closing or timing out the card always denies the operation.
+pub fn confirm_action(title: &str, body: &str) -> bool {
+    show_card("alert", title, body, "Anima 请求执行可能影响系统或数据的操作。", 0,
+        vec!["拒绝".into(), "允许".into()]) == 11
+}
+
 impl Card {
     fn close(&mut self, code: i32, cx: &mut Context<Self>) {
         if self.closing.is_some() { return; }

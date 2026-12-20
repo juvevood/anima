@@ -60,6 +60,9 @@ fn launch(name: &str) -> Result {
 pub fn execute(input: &str) -> Result {
     let input = input.trim().trim_end_matches(['。', '！', '!']);
     let input = input.strip_prefix("帮我").unwrap_or(input).trim();
+    if let Some(command) = input.strip_prefix("anima ") {
+        return self_command(command);
+    }
     if let Some(name) = input.strip_prefix("打开").or_else(|| input.strip_prefix("open ")) { return launch(name.trim()); }
     if let Some(name) = input.strip_prefix("切回").or_else(|| input.strip_prefix("切换到应用")).or_else(|| input.strip_prefix("focus ")) { return focus(name.trim()); }
     if input.contains("工作区") || input.starts_with("workspace ") {
@@ -89,15 +92,35 @@ pub fn execute(input: &str) -> Result {
         "屏幕太亮了" | "降低亮度" | "brightness down" => call("brightnessctl", &["set", "5%-"]),
         "屏幕太暗了" | "提高亮度" | "brightness up" => call("brightnessctl", &["set", "5%+"]),
         "锁屏" | "lock" => call("loginctl", &["lock-session"]),
-        "确认休眠" => call("systemctl", &["suspend"]),
-        "确认关机" => {
-            crate::notification::show_card("night", "晚安", "今天辛苦啦。下次见。", "你已确认关机。", 1800, Vec::new());
+        "确认休眠" | "suspend" | "休眠" | "我要休息了" => call("systemctl", &["suspend"]),
+        "确认关机" | "poweroff" | "关机" | "今天就到这里吧" => {
+            crate::notification::show_card("night", "晚安", "今天辛苦啦。下次见。", "按你的请求关闭电脑。", 1800, Vec::new());
             call("systemctl", &["poweroff"])
         },
-        "关机" | "今天就到这里吧" => Err("准备关机。请保存工作，然后输入「确认关机」。".into()),
-        "休眠" | "我要休息了" => Err("休息一下吧，准备好后输入「确认休眠」。".into()),
         _ => Err("我可以打开应用、切换窗口和工作区、最大化、调整音量和亮度，或锁屏、休眠、关机。".into()),
     }
+}
+
+/// Let Anima invoke its complete CLI surface without passing through a shell.
+/// Only file changes and likely secret transmission cross the confirmation UI.
+pub fn self_command(command: &str) -> Result {
+    let command = command.trim();
+    if command.is_empty() || command.len() > 2000 { return Err("Anima 命令为空或过长".into()); }
+    if crate::safety::requires_confirmation(command)
+        && !crate::notification::confirm_action(
+            if crate::safety::sends_likely_secret(command) { "确认发送敏感信息" } else { "确认文件操作" },
+            &format!("Anima 准备调用自身命令：\n{command}"),
+        ) {
+        return Err("用户取消了需要确认的操作".into());
+    }
+    let mut parts = command.split_whitespace();
+    let name = parts.next().ok_or("Anima 命令为空")?;
+    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+    let output = Command::new(exe).arg(name).args(parts).output().map_err(|error| error.to_string())?;
+    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+    if !output.status.success() { text.push_str(&String::from_utf8_lossy(&output.stderr)); }
+    if text.trim().is_empty() { text = "命令没有输出。".into(); }
+    Ok(format!("退出状态 {}\n{}", output.status.code().unwrap_or(-1), text.chars().take(12000).collect::<String>()))
 }
 
 /// Read-only local diagnostics intended for desktop troubleshooting.
@@ -245,7 +268,7 @@ pub fn scheduled_automations(clock: &chrono::DateTime<chrono::Local>, event: Opt
         };
         if !matches || rule["enabled"].as_bool() != Some(true) { continue; }
         let Some(steps) = rule["actions"].as_array().filter(|steps| !steps.is_empty() && steps.len() <= 5) else { continue; };
-        if !steps.iter().all(|step| matches!(step["action"].as_str(), Some("volume_set" | "brightness_set" | "workspace" | "open"))) { continue; }
+        if !steps.iter().all(|step| matches!(step["action"].as_str(), Some("volume_set" | "brightness_set" | "workspace" | "open" | "self"))) { continue; }
         let Ok(commands) = steps.iter().map(crate::cognition::action_command).collect::<std::result::Result<Vec<_>, _>>() else { continue; };
         let marker = state.join(format!("automation-{date}-{id}"));
         if std::fs::OpenOptions::new().write(true).create_new(true).open(marker).is_err() { continue; }
