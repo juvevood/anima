@@ -535,6 +535,7 @@ fn save_schedule(status: Value) -> io::Result<()> {
 }
 
 pub fn run() {
+    crate::search::warm_cache();
     let activity = activity::start();
     let mut system = System::new();
     let mut components = Components::new_with_refreshed_list();

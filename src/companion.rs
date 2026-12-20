@@ -277,7 +277,8 @@ pub fn launch(topic: Option<String>) {
     }
 }
 
-pub fn open(topic_key: Option<String>, compact: bool) {
+pub fn open(topic_key: Option<String>) {
+    let compact = true;
     use gpui::{WindowBackgroundAppearance, WindowKind, layer_shell::*};
     gpui_platform::application().run(move |cx: &mut App| {
         let mut options = WindowOptions {

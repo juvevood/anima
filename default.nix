@@ -3,13 +3,6 @@
   anima = pkgs.callPackage ./package.nix { inherit rust-bin; };
 in {
   home.packages = [anima];
-  xdg.desktopEntries.anima = {
-    name = "Anima";
-    exec = "${anima}/bin/anima companion-ui";
-    icon = "${./assets/anima.svg}";
-    terminal = false;
-    categories = ["Utility"];
-  };
   programs.zed-editor.userTasks = [
     { label = "Anima: Cargo build"; command = "anima"; args = ["run" "cargo" "build"]; }
     { label = "Anima: Cargo test"; command = "anima"; args = ["run" "cargo" "test"]; }
@@ -64,9 +57,13 @@ in {
     Exec=${anima}/bin/anima notifications
     SystemdService=anima-notifications.service
   '';
+  xdg.configFile."anima/search.json".text = builtins.toJSON {
+    roots = ["~" "/home" "/etc" "/usr" "/opt" "/var/log"];
+    exclude = ["/proc" "/sys" "/dev" "/nix/store" "/var/cache" "/var/lib" "/run/credentials" "~/.cache" "~/node_modules" "~/target" "~/.local/share/Trash"];
+  };
   systemd.user.services.anima = {
     Unit = {
-      Description = "Anima desktop companion";
+      Description = "Anima companion service";
       PartOf = ["graphical-session.target"];
       After = ["graphical-session.target"];
     };

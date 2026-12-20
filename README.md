@@ -12,10 +12,14 @@ Anima is a native desktop companion for Linux Wayland, built with Rust and GPUI.
 
 ```sh
 nix build github:juvevood/anima
-nix run github:juvevood/anima -- companion-ui
+nix run github:juvevood/anima -- search
 ```
 
 ## Home Manager
+
+`anima search` builds and refreshes its index in the background, including when the daemon is stopped. By default it searches readable files and directories under your home directory, `/home`, `/etc`, `/usr`, `/opt`, and `/var/log`, alongside applications and PATH commands. Hidden directories are included, with caches, build output, and `.git` skipped. Search matches names and paths. Directory symlinks are not traversed.
+
+Configure `roots` and `exclude` arrays in `~/.config/anima/search.json`, with support for `~` and `~/`. The `search` section in `config.json` takes precedence. Initial indexing publishes batches, and refreshes preserve existing results. Rebuilds run five minutes after each completed scan. Command results show executable paths without waiting for `whatis` lookups.
 
 Add Anima to your flake inputs.
 
@@ -28,7 +32,7 @@ anima = {
 
 Include `inputs.anima.homeManagerModules.default` in your Home Manager imports.
 
-The module provides a desktop launcher, notification and companion services, and Zsh task feedback.
+The module provides the Super+F global search binding, notification and companion services, and Zsh task feedback.
 
 See [DESIGN.md](DESIGN.md) for the architecture and configuration.
 

@@ -12,10 +12,14 @@
 
 ```sh
 nix build github:juvevood/anima
-nix run github:juvevood/anima -- companion-ui
+nix run github:juvevood/anima -- search
 ```
 
 ## Home Manager
+
+`anima search` 会在后台自行建立并刷新搜索索引，无需先启动 daemon。默认搜索当前用户主目录、`/home`、`/etc`、`/usr`、`/opt` 和 `/var/log` 中可读取的文件及文件夹，同时包含应用与 PATH 命令。隐藏目录也会索引，缓存、构建产物和 `.git` 等目录会跳过。文件内容不参与搜索，目录符号链接不会递归遍历。
+
+可在 `~/.config/anima/search.json` 中配置 `roots` 和 `exclude` 数组，路径支持 `~` 及 `~/`。`config.json` 的 `search` 分区优先于该文件。首次索引在后台分批发布，后续刷新保留已有结果，完整扫描结束后每五分钟重建一次。命令结果显示可执行文件路径，不再等待 `whatis` 查询。
 
 在 flake inputs 中加入：
 
@@ -27,7 +31,7 @@ anima = {
 ```
 
 将 `inputs.anima.homeManagerModules.default` 加入 Home Manager 的 imports。
-模块提供桌面入口、通知服务、后台服务及 Zsh 任务反馈。
+模块提供 Super+F 全局搜索快捷键、通知服务、后台服务及 Zsh 任务反馈。
 
 详细设计与配置参见 [DESIGN.zh-CN.md](DESIGN.zh-CN.md)。
 

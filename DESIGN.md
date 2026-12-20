@@ -248,7 +248,7 @@ Notifications use glowing borders and the chat window displays a textual emotion
 | Global GPUI conversation window | Basic interface implemented |
 | Persistent emotional state | Implemented, event-driven textual state |
 
-Open text conversation using `anima companion-ui` or Super+Alt+Space when configured in the compositor. Speech recognition and synthesis have been removed according to product requirements. Contextual sounds remain.
+The full conversation window and application launcher entry have been removed. Compact reply popups remain available through `anima reply`. Speech recognition and synthesis have been removed according to product requirements. Contextual sounds remain.
 
 ## 8. Phase 5 · System actions
 

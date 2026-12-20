@@ -254,7 +254,7 @@ Zed 的全局任务包含 Anima Cargo build、Cargo test 和 npm test。任务�
 | 全局 GPUI 对话界面 | 已实现基础界面 |
 | 持续情绪状态 | 已实现，事件驱动的文字情绪状态 |
 
-通过 `anima companion-ui` 或 Super+Alt+Space 打开文字对话窗口。按用户要求已移除语音识别和合成，保留场景提示音。
+完整聊天窗口和应用启动器入口已移除，`anima reply` 聊聊弹窗保持可用。按用户要求已移除语音识别和合成，保留场景提示音。
 
 ## 8. 第五阶段 · 系统操作
 
