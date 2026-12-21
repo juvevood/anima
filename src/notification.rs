@@ -20,7 +20,6 @@ const ACTION_GAP: f32 = 4.;
 const ACTION_HEIGHT: f32 = 18.;
 const CARD_RADIUS: f32 = 10.;
 const CONTENT_WIDTH: f32 = WIDTH - 2. * RIM_WIDTH - 2. * PADDING_X;
-const FONT: &str = "Noto Sans CJK SC";
 
 // Measure and paint the same shaped lines. Separate text elements can wrap
 // differently from a manually measured scroll viewport, clipping the last line.
@@ -35,7 +34,7 @@ impl TextBlock {
     fn new(window: &Window, text: &str, size: f32, line_height: f32, max_lines: usize, color: Rgba) -> Self {
         let run = TextRun {
             len: text.len(),
-            font: font(FONT),
+            font: font(crate::ui_font(window)),
             color: color.into(),
             background_color: None,
             underline: None,
@@ -299,7 +298,7 @@ impl Render for Card {
                             linear_color_stop(base.blend(accent.opacity(halo * 0.7)), 0.),
                             linear_color_stop(base, 0.90 + shift / WIDTH),
                         ))
-                        .font_family(FONT).text_color(foreground)
+                        .font_family(crate::ui_font(window)).text_color(foreground)
                         .px(px(PADDING_X)).py(px(PADDING_Y)).flex().flex_col()
                         .child(
                             div().h(px(HEADER_HEIGHT)).flex_none().flex().items_center().gap(px(7.))

@@ -14,6 +14,19 @@ mod safety;
 
 use std::{env, process::{Command, ExitCode}};
 
+// GPUI's Linux rasterizer uses the default axes of variable fonts, which
+// can give Noto CJK hairline strokes even when a heavier weight is requested.
+fn ui_font(window: &gpui::Window) -> &'static str {
+    static FAMILY: std::sync::OnceLock<&str> = std::sync::OnceLock::new();
+    FAMILY.get_or_init(|| {
+        let names = window.text_system().all_font_names();
+        ["Sarasa UI SC", "Sarasa Gothic SC"]
+            .into_iter()
+            .find(|family| names.iter().any(|name| name == family))
+            .unwrap_or("Noto Sans CJK SC")
+    })
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {

@@ -150,7 +150,7 @@ impl Render for Chat {
         let input_width = (window.viewport_size().width - px(66.)).max(px(1.));
         let run = TextRun {
             len: display.len(),
-            font: font("Noto Sans CJK SC"),
+            font: font(crate::ui_font(window)),
             color: if placeholder { muted.into() } else { text.into() },
             background_color: None,
             underline: None,
@@ -174,7 +174,7 @@ impl Render for Chat {
                 .child(div().p_3().rounded_lg().bg(text.opacity(if user { 0.08 } else { 0.03 })).text_size(px(15.)).line_height(px(24.))
                     .child(message["content"].as_str().unwrap_or("").to_owned())));
         }
-        div().size_full().bg(base).text_color(text).font_family("Noto Sans CJK SC").p_5().flex().flex_col().gap_4()
+        div().size_full().bg(base).text_color(text).font_family(crate::ui_font(window)).p_5().flex().flex_col().gap_4()
             .when(self.compact, |element| element.rounded(px(10.)).border_1().border_color(accent.opacity(0.5)).p_3().gap_2())
             .on_key_down(cx.listener(|chat, event: &KeyDownEvent, window, cx| {
                 if chat.busy || !chat.focus.is_focused(window) { return; }
