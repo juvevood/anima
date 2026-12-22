@@ -41,10 +41,13 @@ pub struct Index {
 }
 impl Index {
     pub fn start() -> Arc<Self> {
-        let index = Arc::new(Self { entries: RwLock::new(Vec::new()), revision: AtomicUsize::new(0), building: AtomicBool::new(true) });
+        let cached = load_cache().unwrap_or_default();
+        let ready = !cached.is_empty();
+        let index = Arc::new(Self { entries: RwLock::new(cached), revision: AtomicUsize::new(1), building: AtomicBool::new(!ready) });
         let worker = index.clone();
         std::thread::spawn(move || {
-            warm_cache();
+            // Cache warming is owned by the daemon. Opening search only loads the
+            // existing cache so the layer surface can appear immediately.
             let mut last = None;
             loop {
             let Some(path) = cache_path() else { std::thread::sleep(Duration::from_secs(1)); continue; };

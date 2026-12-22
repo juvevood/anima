@@ -247,9 +247,10 @@ fn notify(notice: &Notice, topic: Option<&str>) -> Option<Child> {
     }
     let mut command = Command::new(std::env::current_exe().ok()?);
     if notice.kind == "affection" { command.env("ANIMA_TOPIC", topic.unwrap_or("")); }
-    command
+    let child = command
         .args([if topic.is_some() { "topic-popup" } else { "event-popup" }, notice.kind, notice.mood, notice.title, &body, &notice.reason])
-        .args(&notice.actions).spawn().map_err(|e| eprintln!("Anima: {e}")).ok()
+        .args(&notice.actions).spawn().map_err(|e| eprintln!("Anima: {e}")).ok();
+    child
 }
 
 fn notice(mood: &'static str, title: &'static str, body: impl Into<String>, reason: impl Into<String>, kind: &'static str, actions: Vec<&'static str>) -> Notice {

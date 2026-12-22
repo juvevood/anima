@@ -16,6 +16,13 @@ pub fn append(kind: &str, text: &str) -> io::Result<()> {
     writeln!(file, "{record}")
 }
 
+pub fn append_notification(kind: &str, title: &str, body: &str) -> io::Result<()> {
+    let (path, _lock) = locked()?;
+    let mut file = OpenOptions::new().create(true).append(true).mode(0o600).open(path)?;
+    let record = json!({"time":Local::now().to_rfc3339(),"kind":"notification","notification_kind":kind,"title":title,"text":body});
+    writeln!(file, "{record}")
+}
+
 fn read(path: &PathBuf) -> io::Result<Vec<String>> {
     match fs::read_to_string(path) {
         Ok(text) => Ok(text.lines().map(str::to_owned).collect()),

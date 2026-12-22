@@ -3,7 +3,81 @@ pub fn warm_cache() { index::warm_cache(); }
 
 use gpui::{App, Bounds, Context, ElementInputHandler, EntityInputHandler, FocusHandle, FontWeight, KeyDownEvent, MouseButton, Pixels, Point, Size, TextAlign, TextRun, UTF16Selection, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, canvas, div, fill, font, layer_shell::*, point, prelude::*, px, rgb};
 use index::{Entry, Index};
-use std::{io, ops::Range, os::unix::net::UnixDatagram, sync::{Arc, atomic::Ordering}, time::Duration};
+use std::{io, io::BufRead, ops::Range, os::unix::net::UnixDatagram, process::{Command, Stdio}, sync::{Arc, atomic::Ordering}, time::Duration};
+use serde_json::Value;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tab { Search, Chat, Notifications }
+
+fn notification_history() -> Vec<Value> {
+    let records: Vec<_> = crate::memory::list().unwrap_or_default().into_iter().map(|(_, value)| value).collect();
+    let full_notifications: Vec<_> = records.iter().filter(|value| value["kind"] == "notification")
+        .filter_map(|value| Some((value["title"].as_str()?.to_owned(), chrono::DateTime::parse_from_rfc3339(value["time"].as_str()?).ok()?))).collect();
+    records.into_iter().filter(|value| {
+        value["kind"] == "notification"
+            || (value["kind"] == "notice" && !value["text"].as_str().is_some_and(|title| {
+                let Some(time) = value["time"].as_str().and_then(|time| chrono::DateTime::parse_from_rfc3339(time).ok()) else { return false; };
+                full_notifications.iter().any(|(full, full_time)| full == title && time.signed_duration_since(full_time.clone()).num_seconds().abs() <= 60)
+            }))
+            || value["kind"] == "done" || value["kind"] == "failed"
+    }).collect()
+}
+
+pub fn watch_notifications() -> io::Result<()> {
+    let dir = crate::monitor::state_dir()?;
+    let lock = std::fs::File::options().create(true).truncate(false).write(true).open(dir.join("desktop-notification-watcher.lock"))?;
+    if lock.try_lock().is_err() { return Ok(()); }
+    loop {
+        let child = Command::new("dbus-monitor")
+            .args(["--session", "type='method_call',interface='org.freedesktop.Notifications',member='Notify'"])
+            .stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
+        let Ok(mut child) = child else { std::thread::sleep(Duration::from_secs(5)); continue; };
+        if let Some(stdout) = child.stdout.take() {
+            let mut watching = false;
+            let mut fields = Vec::new();
+            for line in io::BufReader::new(stdout).lines().map_while(Result::ok) {
+                if line.contains("member=Notify") && line.contains("org.freedesktop.Notifications") {
+                    watching = true;
+                    fields.clear();
+                    continue;
+                }
+                if !watching { continue; }
+                let Some(value) = line.trim().strip_prefix("string ") else { continue; };
+                if let Some(value) = dbus_string(value) { fields.push(value); }
+                if fields.len() == 4 {
+                    let app = &fields[0];
+                    let title = &fields[2];
+                    let body = &fields[3];
+                    if !title.is_empty() || !body.is_empty() {
+                        if let Err(error) = crate::memory::append_notification(app, title, body) {
+                            eprintln!("Anima desktop notification history: {error}");
+                        }
+                    }
+                    watching = false;
+                }
+            }
+        }
+        let _ = child.wait();
+        std::thread::sleep(Duration::from_secs(2));
+    }
+}
+
+fn dbus_string(value: &str) -> Option<String> {
+    let inner = value.strip_prefix('"')?.strip_suffix('"')?;
+    let mut result = String::new();
+    let mut chars = inner.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '\\' { result.push(ch); continue; }
+        match chars.next()? {
+            'n' => result.push('\n'), 'r' => result.push('\r'), 't' => result.push('\t'),
+            '\\' => result.push('\\'), '"' => result.push('"'), 'x' => {
+                let hex: String = chars.by_ref().take(2).collect();
+                result.push(char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?);
+            }, escaped => result.push(escaped),
+        }
+    }
+    Some(result)
+}
 
 struct Search {
     focus: FocusHandle,
@@ -17,9 +91,20 @@ struct Search {
     generation: usize,
     error: String,
     scroll: gpui::ScrollHandle,
+    tab: Tab,
+    chat_messages: Vec<(bool, String)>,
+    notifications: Vec<Value>,
 }
 impl Search {
     fn refresh(&mut self, cx: &mut Context<Self>) {
+        if self.tab == Tab::Notifications {
+            let query = self.input.trim().to_lowercase();
+            self.notifications = notification_history().into_iter()
+                .filter(|value| query.is_empty() || format!("{} {} {}", value["notification_kind"], value["title"], value["text"]).to_lowercase().contains(&query))
+                .collect();
+            cx.notify();
+            return;
+        }
         self.generation += 1;
         let generation = self.generation;
         let query = self.input.clone();
@@ -59,7 +144,7 @@ impl Search {
         let key = event.keystroke.key.as_str();
         if key == "escape" { cx.emit(Dismiss); return; }
         if self.marked.is_some() { return; }
-        if key == "tab" && !self.results.is_empty() {
+        if key == "tab" && !self.results.is_empty() && self.tab == Tab::Search {
             let path = self.results[self.selected].path.to_string_lossy().into_owned();
             let range = self.selection.clone();
             self.input.replace_range(range.clone(), &path);
@@ -69,6 +154,10 @@ impl Search {
             return;
         }
         match key {
+            "enter" if self.tab == Tab::Chat => {
+                let text = self.input.trim().to_owned();
+                if !text.is_empty() { self.chat_messages.push((true, text.clone())); self.input.clear(); self.selection = 0..0; let answer = crate::cognition::chat(&text).unwrap_or_else(|e| e.to_string()); self.chat_messages.push((false, answer)); cx.notify(); }
+            }
             "enter" => self.launch(cx),
             "up" | "down" if !self.results.is_empty() => {
                 self.selected = if key == "up" { self.selected.checked_sub(1).unwrap_or(self.results.len() - 1) } else { (self.selected + 1) % self.results.len() };
@@ -139,8 +228,9 @@ impl Render for Search {
         // Keep secondary text bright enough for Wayland fractional scaling. The
         // previous 65% blend looked washed out and became fuzzy in screenshots.
         let muted = base.blend(text.opacity(0.82));
-        let input = if self.input.is_empty() { "搜索应用、文件、文件夹、命令、脚本或日志…".to_owned() } else { self.input.clone() };
-        let line = window.text_system().shape_line(input.into(), px(20.), &[TextRun { len: if self.input.is_empty() { "搜索应用、文件、文件夹、命令、脚本或日志…".len() } else { self.input.len() }, font: font(crate::ui_font(window)), color: if self.input.is_empty() { muted.into() } else { text.into() }, background_color: None, underline: None, strikethrough: None }], None);
+        let placeholder = match self.tab { Tab::Search => "搜索应用、文件、文件夹、命令、脚本或日志…", Tab::Chat => "和 Anima 聊聊…", Tab::Notifications => "过滤历史通知…" };
+        let input = if self.input.is_empty() { placeholder.to_owned() } else { self.input.clone() };
+        let line = window.text_system().shape_line(input.clone().into(), px(20.), &[TextRun { len: input.len(), font: font(crate::ui_font(window)), color: if self.input.is_empty() { muted.into() } else { text.into() }, background_color: None, underline: None, strikethrough: None }], None);
         let focus = self.focus.clone();
         let entity = cx.entity();
         let selection = self.selection.clone();
@@ -158,9 +248,23 @@ impl Render for Search {
         if result_count == 0 && !self.input.trim().is_empty() {
             results = results.child(div().flex_none().px_3().py_3().text_sm().text_color(muted).child("没有匹配结果"));
         }
+        let mut chat = div().id("chat").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap_2();
+        for (user, message) in &self.chat_messages { chat = chat.child(div().flex_none().p_2().rounded_md().bg(text.opacity(if *user { 0.08 } else { 0.03 })).child(message.clone())); }
+        let mut notices = div().id("notifications").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap_2();
+        for notice in self.notifications.iter().rev() {
+            let time = notice["time"].as_str().unwrap_or("").replace('T', " ").chars().take(16).collect::<String>();
+            notices = notices.child(div().flex_none().p_2().rounded_md().bg(text.opacity(0.04))
+                .child(div().text_size(px(12.)).text_color(muted).child(time))
+                .child(div().text_size(px(15.)).font_weight(FontWeight::MEDIUM).child(notice["title"].as_str().or_else(|| notice["text"].as_str()).unwrap_or("通知").to_owned()))
+                .when(notice["title"].as_str().is_some(), |card| card.child(div().mt_1().text_size(px(14.)).line_height(px(20.)).child(notice["text"].as_str().unwrap_or("").to_owned()))));
+        }
+        let tabs = div().flex().gap_1().child(div().id("tab-search").px_3().py_1().rounded_md().bg(if self.tab == Tab::Search { accent.opacity(0.25) } else { text.opacity(0.04) }).cursor_pointer().child("搜索").on_click(cx.listener(|this,_,_,cx| { this.tab = Tab::Search; this.input.clear(); this.selection=0..0; this.refresh(cx); })))
+            .child(div().id("tab-chat").px_3().py_1().rounded_md().bg(if self.tab == Tab::Chat { accent.opacity(0.25) } else { text.opacity(0.04) }).cursor_pointer().child("聊聊").on_click(cx.listener(|this,_,_,cx| { this.tab = Tab::Chat; this.input.clear(); this.selection=0..0; cx.notify(); })))
+            .child(div().id("tab-notifications").px_3().py_1().rounded_md().bg(if self.tab == Tab::Notifications { accent.opacity(0.25) } else { text.opacity(0.04) }).cursor_pointer().child("历史通知").on_click(cx.listener(|this,_,_,cx| { this.tab = Tab::Notifications; this.input.clear(); this.selection=0..0; this.notifications = notification_history(); cx.notify(); })));
         div().size_full().p_1().child(div().size_full().rounded_xl().border_1().border_color(accent.opacity(0.5)).bg(base).text_color(text).font_family(crate::ui_font(window)).p_4().flex().flex_col().gap_3()
             .track_focus(&self.focus).on_key_down(cx.listener(Self::key))
             .child(div().flex().justify_between().text_size(px(15.)).font_weight(FontWeight::MEDIUM).text_color(muted).child("Anima 搜索").child("Alt+F"))
+            .child(tabs)
             .child(div().id("query").p_3().rounded_lg().bg(text.opacity(0.04)).on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.focus.focus(window, cx)))
                 .child(canvas(|_, _, _| (), move |bounds, _, window, cx| {
                     window.handle_input(&focus, ElementInputHandler::new(bounds, entity), cx);
@@ -174,7 +278,7 @@ impl Render for Search {
                     let x = line.x_for_index(selection.end);
                     window.paint_quad(fill(Bounds::new(origin + point(x, px(3.)), Size::new(px(1.5), px(22.))), accent));
                 }).w_full().h(px(28.))))
-            .child(results)
+            .child(if self.tab == Tab::Search { results.into_any_element() } else if self.tab == Tab::Chat { chat.into_any_element() } else { notices.into_any_element() })
             .when(!self.error.is_empty(), |el| el.child(div().text_sm().text_color(rgb(0xe8a46e)).child(self.error.clone())))
             .child(div().text_size(px(12.)).text_color(muted).child("↑ ↓ 选择    Enter 执行    Tab 补全路径    Esc 关闭"))
             )
@@ -198,6 +302,9 @@ fn type_icon(entry: &Entry) -> &'static str {
 // A private per-user socket keeps a single search process and its in-memory index.
 // Reopening recreates the layer surface so the compositor selects the current output.
 pub fn open() -> io::Result<()> {
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = Command::new(exe).arg("watch-notifications").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+    }
     let dir = crate::monitor::state_dir()?;
     let path = dir.join("search.sock");
     if path.exists() {
@@ -216,6 +323,7 @@ pub fn open() -> io::Result<()> {
         cx.spawn(async move |cx| {
             let mut current: Option<gpui::WindowHandle<Search>> = None;
             let mut initial = true;
+            let mut last_notification_refresh = std::time::Instant::now();
             loop {
                 let mut buffer = [0; 16];
                 let mut requested = initial;
@@ -237,8 +345,9 @@ pub fn open() -> io::Result<()> {
                         focus.focus(window, cx);
                         let entity = cx.new(|cx| {
                             let revision = index.revision.load(Ordering::Relaxed);
-                            let mut search = Search { focus, input: String::new(), selection: 0..0, marked: None, index, results: Vec::new(), selected: 0, revision, generation: 0, error: String::new(), scroll: gpui::ScrollHandle::new() };
-                            search.refresh(cx);
+                            let notifications = notification_history();
+                            let mut search = Search { focus, input: String::new(), selection: 0..0, marked: None, index, results: Vec::new(), selected: 0, revision, generation: 0, error: String::new(), scroll: gpui::ScrollHandle::new(), tab: Tab::Search, chat_messages: Vec::new(), notifications };
+                            search.results = search.index.search("");
                             search
                         });
                         let handle = window.window_handle();
@@ -248,7 +357,10 @@ pub fn open() -> io::Result<()> {
                     match opening.await { Ok(handle) => current = Some(handle), Err(error) => { eprintln!("Anima search: {error}"); let _ = cx.update(|cx| cx.quit()); break; } }
                 }
                 if let Some(window) = current {
+                    let refresh_notifications = last_notification_refresh.elapsed() >= Duration::from_secs(1);
+                    if refresh_notifications { last_notification_refresh = std::time::Instant::now(); }
                     let _ = window.update(cx, |this, _, cx| {
+                        if refresh_notifications && this.tab == Tab::Notifications { this.refresh(cx); }
                         let revision = this.index.revision.load(Ordering::Relaxed);
                         if revision != this.revision { this.revision = revision; this.refresh(cx); }
                     });
@@ -257,7 +369,7 @@ pub fn open() -> io::Result<()> {
                         // still lists applications. This prevents the scroll viewport clipping
                         // the first row against the fixed footer.
                         let visible_rows = this.results.len().clamp(usize::from(!this.input.is_empty()), 8);
-                        let height = (190.0 + visible_rows as f32 * 56.0).min(638.0);
+                        let height = if this.tab == Tab::Search { (190.0 + visible_rows as f32 * 56.0).min(638.0) } else { 520.0 };
                         if window.viewport_size().height != px(height) { window.resize(Size::new(px(680.), px(height))); }
                     });
                 }

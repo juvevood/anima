@@ -31,6 +31,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("search") => if let Err(error) = search::open() { eprintln!("Anima search: {error}"); return ExitCode::FAILURE; },
+        Some("watch-notifications") => if let Err(error) = search::watch_notifications() { eprintln!("Anima notification history: {error}"); return ExitCode::FAILURE; },
         Some("weather") => match weather::query(&args[1..].join(" ")) {
             Ok(report) => println!("{report}"),
             Err(error) => { eprintln!("{error}"); return ExitCode::FAILURE; }
@@ -63,6 +64,9 @@ fn main() -> ExitCode {
         Some("daemon") => monitor::run(),
         Some("event-popup" | "topic-popup") if args.len() >= 6 => {
             monitor::remember("emotion", &args[2]);
+            if let Err(error) = memory::append_notification(&args[1], &args[3], &args[4]) {
+                eprintln!("Anima notification history: {error}");
+            }
             let body = if args[0] == "topic-popup" {
                 args[4].clone()
             } else { cognition::notification_body(&args[1], &args[4]) };
