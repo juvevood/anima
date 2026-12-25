@@ -79,6 +79,12 @@ fn dbus_string(value: &str) -> Option<String> {
     Some(result)
 }
 
+#[derive(Default)]
+struct Chat {
+    messages: Vec<(bool, String)>,
+    pending: bool,
+}
+
 struct Search {
     focus: FocusHandle,
     input: String,
@@ -92,11 +98,14 @@ struct Search {
     error: String,
     scroll: gpui::ScrollHandle,
     tab: Tab,
-    chat_messages: Vec<(bool, String)>,
+    chat: gpui::Entity<Chat>,
+    chat_scroll: gpui::ScrollHandle,
     notifications: Vec<Value>,
 }
 impl Search {
     fn refresh(&mut self, cx: &mut Context<Self>) {
+        if self.tab != Tab::Search { self.generation += 1; }
+        if self.tab == Tab::Chat { cx.notify(); return; }
         if self.tab == Tab::Notifications {
             let query = self.input.trim().to_lowercase();
             self.notifications = notification_history().into_iter()
@@ -156,7 +165,24 @@ impl Search {
         match key {
             "enter" if self.tab == Tab::Chat => {
                 let text = self.input.trim().to_owned();
-                if !text.is_empty() { self.chat_messages.push((true, text.clone())); self.input.clear(); self.selection = 0..0; let answer = crate::cognition::chat(&text).unwrap_or_else(|e| e.to_string()); self.chat_messages.push((false, answer)); cx.notify(); }
+                if text.is_empty() || self.chat.read(cx).pending { return; }
+                self.input.clear();
+                self.selection = 0..0;
+                self.chat.update(cx, |chat, cx| {
+                    chat.messages.push((true, text.clone()));
+                    chat.pending = true;
+                    cx.notify();
+                    cx.spawn(async move |chat, cx| {
+                        let answer = cx.background_executor().spawn(async move {
+                            crate::cognition::chat(&text).unwrap_or_else(|error| format!("发送失败：{error}"))
+                        }).await;
+                        let _ = chat.update(cx, |chat, cx| {
+                            chat.messages.push((false, answer));
+                            chat.pending = false;
+                            cx.notify();
+                        });
+                    }).detach();
+                });
             }
             "enter" => self.launch(cx),
             "up" | "down" if !self.results.is_empty() => {
@@ -248,8 +274,9 @@ impl Render for Search {
         if result_count == 0 && !self.input.trim().is_empty() {
             results = results.child(div().flex_none().px_3().py_3().text_sm().text_color(muted).child("没有匹配结果"));
         }
-        let mut chat = div().id("chat").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap_2();
-        for (user, message) in &self.chat_messages { chat = chat.child(div().flex_none().p_2().rounded_md().bg(text.opacity(if *user { 0.08 } else { 0.03 })).child(message.clone())); }
+        let conversation = self.chat.read(cx);
+        let mut chat = div().id("chat").track_scroll(&self.chat_scroll).flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap_2();
+        for (user, message) in &conversation.messages { chat = chat.child(div().flex_none().p_2().rounded_md().bg(text.opacity(if *user { 0.08 } else { 0.03 })).child(message.clone())); }
         let mut notices = div().id("notifications").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap_2();
         for notice in self.notifications.iter().rev() {
             let time = notice["time"].as_str().unwrap_or("").replace('T', " ").chars().take(16).collect::<String>();
@@ -259,7 +286,10 @@ impl Render for Search {
                 .when(notice["title"].as_str().is_some(), |card| card.child(div().mt_1().text_size(px(14.)).line_height(px(20.)).child(notice["text"].as_str().unwrap_or("").to_owned()))));
         }
         let tabs = div().flex().gap_1().child(div().id("tab-search").px_3().py_1().rounded_md().bg(if self.tab == Tab::Search { accent.opacity(0.25) } else { text.opacity(0.04) }).cursor_pointer().child("搜索").on_click(cx.listener(|this,_,_,cx| { this.tab = Tab::Search; this.input.clear(); this.selection=0..0; this.refresh(cx); })))
-            .child(div().id("tab-chat").px_3().py_1().rounded_md().bg(if self.tab == Tab::Chat { accent.opacity(0.25) } else { text.opacity(0.04) }).cursor_pointer().child("聊聊").on_click(cx.listener(|this,_,_,cx| { this.tab = Tab::Chat; this.input.clear(); this.selection=0..0; cx.notify(); })))
+            .child(div().id("tab-chat").px_3().py_1().rounded_md().bg(if self.tab == Tab::Chat { accent.opacity(0.25) } else { text.opacity(0.04) }).cursor_pointer().child("聊聊").on_click(cx.listener(|this,_,_,cx| { this.generation += 1;
+                this.error.clear();
+                this.chat_scroll.scroll_to_bottom();
+                this.tab = Tab::Chat; this.input.clear(); this.selection=0..0; cx.notify(); })))
             .child(div().id("tab-notifications").px_3().py_1().rounded_md().bg(if self.tab == Tab::Notifications { accent.opacity(0.25) } else { text.opacity(0.04) }).cursor_pointer().child("历史通知").on_click(cx.listener(|this,_,_,cx| { this.tab = Tab::Notifications; this.input.clear(); this.selection=0..0; this.notifications = notification_history(); cx.notify(); })));
         div().size_full().p_1().child(div().size_full().rounded_xl().border_1().border_color(accent.opacity(0.5)).bg(base).text_color(text).font_family(crate::ui_font(window)).p_4().flex().flex_col().gap_3()
             .track_focus(&self.focus).on_key_down(cx.listener(Self::key))
@@ -280,7 +310,11 @@ impl Render for Search {
                 }).w_full().h(px(28.))))
             .child(if self.tab == Tab::Search { results.into_any_element() } else if self.tab == Tab::Chat { chat.into_any_element() } else { notices.into_any_element() })
             .when(!self.error.is_empty(), |el| el.child(div().text_sm().text_color(rgb(0xe8a46e)).child(self.error.clone())))
-            .child(div().text_size(px(12.)).text_color(muted).child("↑ ↓ 选择    Enter 执行    Tab 补全路径    Esc 关闭"))
+            .child(div().text_size(px(12.)).text_color(muted).child(match self.tab {
+                Tab::Chat if conversation.pending => "Anima 正在回复…    Esc 关闭",
+                Tab::Chat => "Enter 发送    Esc 关闭",
+                _ => "↑ ↓ 选择    Enter 执行    Tab 补全路径    Esc 关闭",
+            }))
             )
     }
 }
@@ -320,6 +354,8 @@ pub fn open() -> io::Result<()> {
     socket.set_nonblocking(true)?;
     let index = Index::new();
     gpui_platform::application().run(move |cx: &mut App| {
+        // Keep in-flight replies alive when Alt+F replaces the window.
+        let chat = cx.new(|_| Chat::default());
         cx.spawn(async move |cx| {
             let mut current: Option<gpui::WindowHandle<Search>> = None;
             let mut initial = true;
@@ -333,6 +369,7 @@ pub fn open() -> io::Result<()> {
                 if requested {
                     if let Some(old) = current.take() { let _ = old.update(cx, |_, window, _| window.remove_window()); }
                     let index = index.clone();
+                    let chat = chat.clone();
                     let opening = cx.update(|cx| cx.open_window(WindowOptions {
                         titlebar: None,
                         window_bounds: Some(WindowBounds::Windowed(Bounds::new(point(px(0.), px(0.)), Size::new(px(680.), px(190.))))),
@@ -340,14 +377,25 @@ pub fn open() -> io::Result<()> {
                         window_background: WindowBackgroundAppearance::Transparent,
                         kind: WindowKind::LayerShell(LayerShellOptions { namespace: "anima-search".into(), layer: Layer::Overlay, keyboard_interactivity: KeyboardInteractivity::Exclusive, ..Default::default() }),
                         ..Default::default()
-                    }, |window, cx| {
+                    }, move |window, cx| {
                         window.resize(Size::new(px(680.), px(190.)));
                         let focus = cx.focus_handle();
                         focus.focus(window, cx);
                         let entity = cx.new(|cx| {
                             let revision = index.revision.load(Ordering::Relaxed);
                             let notifications = notification_history();
-                            let mut search = Search { focus, input: String::new(), selection: 0..0, marked: None, index, results: Vec::new(), selected: 0, revision, generation: 0, error: String::new(), scroll: gpui::ScrollHandle::new(), tab: Tab::Search, chat_messages: Vec::new(), notifications };
+                            let mut search = Search { focus, input: String::new(), selection: 0..0, marked: None, index, results: Vec::new(), selected: 0, revision, generation: 0, error: String::new(), scroll: gpui::ScrollHandle::new(), tab: Tab::Search, chat: chat.clone(), chat_scroll: gpui::ScrollHandle::new(), notifications };
+                            if !chat.read(cx).pending {
+                                chat.update(cx, |chat, _| {
+                                    chat.messages = crate::cognition::history().into_iter()
+                                        .filter_map(|entry| Some((entry["role"] == "user", entry["content"].as_str()?.to_owned())))
+                                        .collect();
+                                });
+                            }
+                            cx.observe(&chat, |this: &mut Search, _, cx| {
+                                this.chat_scroll.scroll_to_bottom();
+                                cx.notify();
+                            }).detach();
                             search.results = search.index.search("");
                             search
                         });
