@@ -101,6 +101,7 @@ struct Search {
     chat: gpui::Entity<Chat>,
     chat_scroll: gpui::ScrollHandle,
     notifications: Vec<Value>,
+    cursor_visible: bool,
 }
 impl Search {
     fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -260,6 +261,7 @@ impl Render for Search {
         let focus = self.focus.clone();
         let entity = cx.entity();
         let selection = self.selection.clone();
+        let cursor_visible = self.cursor_visible;
         let mut results = div().id("results").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.scroll).flex().flex_col().gap_1();
         for (i, entry) in self.results.iter().enumerate() {
             results = results.child(div().id(i).flex_none().px_3().py_2().rounded_md().bg(if i == self.selected { accent.opacity(0.24) } else { base.opacity(0.) })
@@ -277,6 +279,12 @@ impl Render for Search {
         let conversation = self.chat.read(cx);
         let mut chat = div().id("chat").track_scroll(&self.chat_scroll).flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap_2();
         for (user, message) in &conversation.messages { chat = chat.child(div().flex_none().p_2().rounded_md().bg(text.opacity(if *user { 0.08 } else { 0.03 })).child(message.clone())); }
+        if conversation.pending {
+            chat = chat.child(div().flex_none().p_2().rounded_md().bg(text.opacity(0.04)).flex().flex_col().gap_2()
+                .child(div().h(px(12.)).w(px(180.)).rounded_md().bg(text.opacity(if self.cursor_visible { 0.14 } else { 0.07 })))
+                .child(div().h(px(12.)).w(px(260.)).rounded_md().bg(text.opacity(if self.cursor_visible { 0.11 } else { 0.055 })))
+                .child(div().h(px(12.)).w(px(120.)).rounded_md().bg(text.opacity(if self.cursor_visible { 0.08 } else { 0.04 }))));
+        }
         let mut notices = div().id("notifications").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap_2();
         for notice in self.notifications.iter().rev() {
             let time = notice["time"].as_str().unwrap_or("").replace('T', " ").chars().take(16).collect::<String>();
@@ -291,24 +299,28 @@ impl Render for Search {
                 this.chat_scroll.scroll_to_bottom();
                 this.tab = Tab::Chat; this.input.clear(); this.selection=0..0; cx.notify(); })))
             .child(div().id("tab-notifications").px_3().py_1().rounded_md().bg(if self.tab == Tab::Notifications { accent.opacity(0.25) } else { text.opacity(0.04) }).cursor_pointer().child("历史通知").on_click(cx.listener(|this,_,_,cx| { this.tab = Tab::Notifications; this.input.clear(); this.selection=0..0; this.notifications = notification_history(); cx.notify(); })));
+        let input_box = div().id("query").p_3().rounded_lg().bg(text.opacity(0.04)).on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.focus.focus(window, cx)))
+            .child(canvas(|_, _, _| (), move |bounds, _, window, cx| {
+                window.handle_input(&focus, ElementInputHandler::new(bounds, entity), cx);
+                let origin = bounds.origin;
+                if !selection.is_empty() {
+                    let start = line.x_for_index(selection.start);
+                    let end = line.x_for_index(selection.end);
+                    window.paint_quad(fill(Bounds::new(origin + point(start, px(0.)), Size::new(end-start, px(28.))), accent.opacity(0.3)));
+                }
+                let _ = line.paint(origin, px(28.), TextAlign::Left, None, window, cx);
+                if cursor_visible {
+                    let x = line.x_for_index(selection.end);
+                    window.paint_quad(fill(Bounds::new(origin + point(x, px(3.)), Size::new(px(1.5), px(22.))), accent));
+                }
+            }).w_full().h(px(28.)));
         div().size_full().p_1().child(div().size_full().rounded_xl().border_1().border_color(accent.opacity(0.5)).bg(base).text_color(text).font_family(crate::ui_font(window)).p_4().flex().flex_col().gap_3()
             .track_focus(&self.focus).on_key_down(cx.listener(Self::key))
             .child(div().flex().justify_between().text_size(px(15.)).font_weight(FontWeight::MEDIUM).text_color(muted).child("Anima 搜索").child("Alt+F"))
             .child(tabs)
-            .child(div().id("query").p_3().rounded_lg().bg(text.opacity(0.04)).on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.focus.focus(window, cx)))
-                .child(canvas(|_, _, _| (), move |bounds, _, window, cx| {
-                    window.handle_input(&focus, ElementInputHandler::new(bounds, entity), cx);
-                    let origin = bounds.origin;
-                    if !selection.is_empty() {
-                        let start = line.x_for_index(selection.start);
-                        let end = line.x_for_index(selection.end);
-                        window.paint_quad(fill(Bounds::new(origin + point(start, px(0.)), Size::new(end-start, px(28.))), accent.opacity(0.3)));
-                    }
-                    let _ = line.paint(origin, px(28.), TextAlign::Left, None, window, cx);
-                    let x = line.x_for_index(selection.end);
-                    window.paint_quad(fill(Bounds::new(origin + point(x, px(3.)), Size::new(px(1.5), px(22.))), accent));
-                }).w_full().h(px(28.))))
+            .when(self.tab != Tab::Chat, |el| el.child(input_box.clone()))
             .child(if self.tab == Tab::Search { results.into_any_element() } else if self.tab == Tab::Chat { chat.into_any_element() } else { notices.into_any_element() })
+            .when(self.tab == Tab::Chat, |el| el.child(input_box))
             .when(!self.error.is_empty(), |el| el.child(div().text_sm().text_color(rgb(0xe8a46e)).child(self.error.clone())))
             .child(div().text_size(px(12.)).text_color(muted).child(match self.tab {
                 Tab::Chat if conversation.pending => "Anima 正在回复…    Esc 关闭",
@@ -372,19 +384,19 @@ pub fn open() -> io::Result<()> {
                     let chat = chat.clone();
                     let opening = cx.update(|cx| cx.open_window(WindowOptions {
                         titlebar: None,
-                        window_bounds: Some(WindowBounds::Windowed(Bounds::new(point(px(0.), px(0.)), Size::new(px(680.), px(190.))))),
+                        window_bounds: Some(WindowBounds::Windowed(Bounds::new(point(px(0.), px(0.)), Size::new(px(680.), px(520.))))),
                         app_id: Some("anima-search".into()),
                         window_background: WindowBackgroundAppearance::Transparent,
                         kind: WindowKind::LayerShell(LayerShellOptions { namespace: "anima-search".into(), layer: Layer::Overlay, keyboard_interactivity: KeyboardInteractivity::Exclusive, ..Default::default() }),
                         ..Default::default()
                     }, move |window, cx| {
-                        window.resize(Size::new(px(680.), px(190.)));
+                        window.resize(Size::new(px(680.), px(520.)));
                         let focus = cx.focus_handle();
                         focus.focus(window, cx);
                         let entity = cx.new(|cx| {
                             let revision = index.revision.load(Ordering::Relaxed);
                             let notifications = notification_history();
-                            let mut search = Search { focus, input: String::new(), selection: 0..0, marked: None, index, results: Vec::new(), selected: 0, revision, generation: 0, error: String::new(), scroll: gpui::ScrollHandle::new(), tab: Tab::Search, chat: chat.clone(), chat_scroll: gpui::ScrollHandle::new(), notifications };
+                            let mut search = Search { focus, input: String::new(), selection: 0..0, marked: None, index, results: Vec::new(), selected: 0, revision, generation: 0, error: String::new(), scroll: gpui::ScrollHandle::new(), tab: Tab::Search, chat: chat.clone(), chat_scroll: gpui::ScrollHandle::new(), notifications, cursor_visible: true };
                             if !chat.read(cx).pending {
                                 chat.update(cx, |chat, _| {
                                     chat.messages = crate::cognition::history().into_iter()
@@ -414,16 +426,12 @@ pub fn open() -> io::Result<()> {
                         let revision = this.index.revision.load(Ordering::Relaxed);
                         if revision != this.revision { this.revision = revision; this.refresh(cx); }
                     });
-                    let _ = window.update(cx, |this, window, _| {
-                        // Reserve a complete result row even for the initial empty query, which
-                        // still lists applications. This prevents the scroll viewport clipping
-                        // the first row against the fixed footer.
-                        let visible_rows = this.results.len().clamp(usize::from(!this.input.is_empty()), 8);
-                        let height = if this.tab == Tab::Search { (190.0 + visible_rows as f32 * 56.0).min(638.0) } else { 520.0 };
-                        if window.viewport_size().height != px(height) { window.resize(Size::new(px(680.), px(height))); }
+                    let _ = window.update(cx, |this, _, cx| {
+                        this.cursor_visible = !this.cursor_visible;
+                        cx.notify();
                     });
                 }
-                cx.background_executor().timer(Duration::from_millis(50)).await;
+                cx.background_executor().timer(Duration::from_millis(500)).await;
             }
         }).detach();
     });
