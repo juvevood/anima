@@ -27,8 +27,13 @@ jobs:
           name: anima
           skipPush: true
 
-      - name: Build package
-        run: nix build -L .#default
+      - name: Build package with the Home Manager nixpkgs revision
+        env:
+          # Keep this aligned with nixpkgs.locked.rev in nixos-dotfiles/flake.lock.
+          NIXPKGS_REV: 23bf3288d87fd6d46b0f2ef6e7050b770839f5d6
+        run: |
+          nix build -L .#default --override-input nixpkgs "github:NixOS/nixpkgs/${NIXPKGS_REV}"
+          echo "Built $(readlink -f result)"
 
       - name: Push to Cachix
         env:
