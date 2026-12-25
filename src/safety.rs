@@ -418,7 +418,6 @@ pub fn looks_sensitive(output: &str) -> bool {
         "-----begin rsa",
         "-----begin private key",
         "-----begin ec private key",
-        "sk-",
         "ghp_",
         "github_pat_",
         "akia",
@@ -426,6 +425,12 @@ pub fn looks_sensitive(output: &str) -> bool {
     .iter()
     .any(|needle| lower.contains(needle))
     {
+        return true;
+    }
+    // An event like "task-started" contains "sk-" inside a word.
+    if lower.match_indices("sk-").any(|(index, _)| {
+        !lower[..index].ends_with(|c: char| c.is_ascii_alphabetic())
+    }) {
         return true;
     }
     for marker in [
@@ -521,6 +526,8 @@ mod tests {
         ] {
             assert!(!requires_confirmation(command), "{command}");
         }
+        assert!(!looks_sensitive(r#"{"kind":"task-started"}"#));
+        assert!(looks_sensitive("密钥sk-example"));
         assert!(looks_sensitive("OPENAI_API_KEY=sk-example"));
         assert!(looks_sensitive("ANIMA_LLM_KEY=abcdefghijklmnop0123456789"));
         assert!(looks_sensitive(

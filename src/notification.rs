@@ -174,6 +174,16 @@ const REPLY_WITHOUT_TOPIC: i32 = -1;
 /// Present a single explicit approval request. Only the affirmative button
 /// returns true. Closing or timing out the card always denies the operation.
 pub fn confirm_action(title: &str, body: &str) -> bool {
+    // A chat worker cannot start a second GPUI event loop in this process.
+    // Keep potentially sensitive command text out of the process arguments.
+    use std::process::{Command, Stdio};
+    let Ok(exe) = std::env::current_exe() else { return false; };
+    let Ok(mut child) = Command::new(exe).arg("confirm-action").stdin(Stdio::piped()).spawn() else { return false; };
+    let sent = child.stdin.take().is_some_and(|pipe| serde_json::to_writer(pipe, &(title, body)).is_ok());
+    child.wait().is_ok_and(|status| status.success()) && sent
+}
+
+pub fn confirmation_dialog(title: &str, body: &str) -> bool {
     show_card("alert", title, body, "Anima 请求执行可能影响系统或数据的操作。", 0,
         vec!["拒绝".into(), "允许".into()]) == 11
 }

@@ -36,6 +36,7 @@ fn oversized_reply(window: &Window) -> bool {
 }
 
 struct Chat {
+    mood: (&'static str, u32),
     compact: bool,
     topic_key: Option<String>,
     focus: FocusHandle,
@@ -99,7 +100,14 @@ impl Chat {
                         chat.messages.push(json!({"role":"assistant","content":answer}));
                         chat.conversation.scroll_to_bottom();
                     }
-                    Err(error) => chat.error = error,
+                    Err(error) => {
+                        if chat.input.is_empty() && chat.marked.is_none() {
+                            chat.input = chat.messages.last().and_then(|m| m["content"].as_str()).unwrap_or_default().to_owned();
+                            chat.selection = chat.input.len()..chat.input.len();
+                            chat.messages.pop();
+                        }
+                        chat.error = error;
+                    }
                 }
                 cx.notify();
             });
@@ -125,7 +133,7 @@ impl Render for Chat {
         let (background, foreground) = crate::notification::theme();
         let base = rgb(background);
         let text = rgb(foreground);
-        let (emotion, hue) = mood();
+        let (emotion, hue) = self.mood;
         let language = crate::language::current();
         let t = move |zh: &'static str, en: &'static str| crate::language::text(language, zh, en);
         let accent = rgb(hue);
@@ -177,9 +185,9 @@ impl Render for Chat {
         div().size_full().bg(base).text_color(text).font_family(crate::ui_font(window)).p_5().flex().flex_col().gap_4()
             .when(self.compact, |element| element.rounded(px(10.)).border_1().border_color(accent.opacity(0.5)).p_3().gap_2())
             .on_key_down(cx.listener(|chat, event: &KeyDownEvent, window, cx| {
-                if chat.busy || !chat.focus.is_focused(window) { return; }
+                if chat.marked.is_some() || !chat.focus.is_focused(window) { return; }
                 match event.keystroke.key.as_str() {
-                    "enter" if chat.marked.is_none() => chat.send(cx),
+                    "enter" => chat.send(cx),
                     "backspace" => {
                         let range = if chat.selection.is_empty() {
                             let end = chat.selection.start;
@@ -316,15 +324,29 @@ pub fn open(topic_key: Option<String>) {
                 cx.on_focus(&focus, window, |_, _, cx| cx.notify()).detach();
                 cx.on_blur(&focus, window, |_, _, cx| cx.notify()).detach();
                 cx.observe_window_activation(window, |_, _, cx| cx.notify()).detach();
-                let mut messages = crate::cognition::history();
-                if let Some(topic) = topic_key.as_deref().and_then(|key| crate::initiative::current(Some(key))) {
-                    messages.push(json!({"role":"assistant","content":topic.detail}));
-                }
-                let conversation = gpui::ScrollHandle::new();
-                conversation.scroll_to_bottom();
+                let initial_topic = topic_key.clone();
+                cx.spawn(async move |this, cx| {
+                    let (current, history) = cx.background_executor().spawn(async move {
+                        let mut history = crate::cognition::history();
+                        if let Some(topic) = initial_topic.as_deref().and_then(|key| crate::initiative::current(Some(key))) {
+                            history.push(json!({"role":"assistant","content":topic.detail}));
+                        }
+                        (mood(), history)
+                    }).await;
+                    let _ = this.update(cx, |chat: &mut Chat, cx| {
+                        chat.mood = current;
+                        // The user can already have sent a message while history loaded.
+                        if chat.messages.is_empty() {
+                            chat.messages = history;
+                            chat.conversation.scroll_to_bottom();
+                        }
+                        cx.notify();
+                    });
+                }).detach();
                 Chat {
+                    mood: (if crate::language::current().is_chinese() { "平静" } else { "Calm" }, 0x7fa38d),
                     compact, topic_key, focus, input: String::new(), selection: 0..0, marked: None,
-                    messages, conversation, blink: None, caret_visible: true, busy: false, error: String::new(),
+                    messages: Vec::new(), conversation: gpui::ScrollHandle::new(), blink: None, caret_visible: true, busy: false, error: String::new(),
                 }
             })
         });
@@ -364,7 +386,6 @@ impl EntityInputHandler for Chat {
     }
     fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) { self.marked = None; }
     fn replace_text_in_range(&mut self, range: Option<Range<usize>>, text: &str, _: &mut Window, cx: &mut Context<Self>) {
-        if self.busy { return; }
         let bytes = range.map(|r| self.byte(r.start)..self.byte(r.end)).or(self.marked.clone()).unwrap_or(self.selection.clone());
         self.input.replace_range(bytes.clone(), text);
         let end = bytes.start + text.len();
@@ -376,7 +397,7 @@ impl EntityInputHandler for Chat {
     fn replace_and_mark_text_in_range(&mut self, range: Option<Range<usize>>, text: &str, _: Option<Range<usize>>, window: &mut Window, cx: &mut Context<Self>) {
         let start = range.as_ref().map(|r| self.byte(r.start)).or(self.marked.as_ref().map(|r| r.start)).unwrap_or(self.selection.start);
         self.replace_text_in_range(range,text,window,cx);
-        if !text.is_empty() && !self.busy { self.marked = Some(start..start+text.len()); }
+        if !text.is_empty() { self.marked = Some(start..start+text.len()); }
     }
     fn bounds_for_range(&mut self, _: Range<usize>, bounds: Bounds<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<Bounds<Pixels>> { Some(bounds) }
     fn character_index_for_point(&mut self, _: Point<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<usize> { Some(self.input.encode_utf16().count()) }

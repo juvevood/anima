@@ -429,6 +429,14 @@ pub fn open_window() {
 
 /// Explicitly configured embedding provider, with cached vectors per record.
 pub fn semantic_search(query: &str, limit: usize) -> Result<Vec<(String, Value)>, String> {
+    search_vectors(query, limit, false)
+}
+
+pub fn chat_search(query: &str, limit: usize) -> Result<Vec<(String, Value)>, String> {
+    search_vectors(query, limit, true)
+}
+
+fn search_vectors(query: &str, limit: usize, interactive: bool) -> Result<Vec<(String, Value)>, String> {
     let config = crate::cognition::config_section("embedding").ok_or("config.json 缺少 embedding 配置")?;
     let url = config["url"].as_str().ok_or("config.json embedding 缺少 url")?.trim_end_matches('/');
     let url = if url.ends_with("/embeddings") { url.to_owned() } else { format!("{url}/embeddings") };
@@ -436,7 +444,7 @@ pub fn semantic_search(query: &str, limit: usize) -> Result<Vec<(String, Value)>
     let embed = |input: &str| -> Result<Vec<f64>, String> {
         use std::process::{Command, Stdio};
         let mut command = Command::new("curl");
-        command.args(["--fail", "--silent", "--show-error", "--max-time", "30", "-H", "Content-Type: application/json", "--data-binary", "@-"]);
+        command.args(["--fail", "--silent", "--show-error", "--max-time", if interactive { "2" } else { "30" }, "-H", "Content-Type: application/json", "--data-binary", "@-"]);
         if let Some(key) = config["api_key"].as_str() {
             if key.contains(['\r','\n']) { return Err("无效 API Key".into()); }
             command.env("ANIMA_EMBEDDING_KEY", key).args(["--variable", "%ANIMA_EMBEDDING_KEY", "--expand-header", "Authorization: Bearer {{ANIMA_EMBEDDING_KEY}}"]);
@@ -460,6 +468,7 @@ pub fn semantic_search(query: &str, limit: usize) -> Result<Vec<(String, Value)>
     for (id, entry) in entries.into_iter().rev().filter(|(_, entry)| matches!(entry["kind"].as_str(), Some("done" | "failed" | "note" | "agent-turn"))).take(200) {
         let vector = match serde_json::from_value::<Vec<f64>>(cache["vectors"][&id].clone()) {
             Ok(vector) if vector.len() == query_vector.len() => vector,
+            _ if interactive => continue,
             _ => {
                 let vector = embed(entry["text"].as_str().unwrap_or(""))?;
                 cache["vectors"][&id] = json!(vector);
@@ -471,10 +480,12 @@ pub fn semantic_search(query: &str, limit: usize) -> Result<Vec<(String, Value)>
         let norm = vector.iter().map(|a| a*a).sum::<f64>().sqrt() * query_norm;
         if norm > 0. { ranked.push((dot/norm,id,entry)); }
     }
-    let temp = cache_path.with_extension(format!("{}.tmp",std::process::id()));
-    let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temp).map_err(|e| e.to_string())?;
-    file.write_all(cache.to_string().as_bytes()).map_err(|e| e.to_string())?;
-    fs::rename(temp, cache_path).map_err(|e| e.to_string())?;
+    if !interactive {
+        let temp = cache_path.with_extension(format!("{}.tmp",std::process::id()));
+        let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temp).map_err(|e| e.to_string())?;
+        file.write_all(cache.to_string().as_bytes()).map_err(|e| e.to_string())?;
+        fs::rename(temp, cache_path).map_err(|e| e.to_string())?;
+    }
     ranked.sort_by(|a,b| b.0.total_cmp(&a.0));
     Ok(ranked.into_iter().take(limit).map(|(_,id,entry)| (id,entry)).collect())
 }

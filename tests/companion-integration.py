@@ -17,9 +17,17 @@ with tempfile.TemporaryDirectory(prefix='anima-companion-test-') as directory:
     state = root / 'state/anima'
     config.mkdir(parents=True)
     state.mkdir(parents=True)
+    embedding_requests = []
     class Model(http.server.BaseHTTPRequestHandler):
         def do_POST(self):
-            (root / 'request.json').write_bytes(self.rfile.read(int(self.headers['Content-Length'])))
+            body = self.rfile.read(int(self.headers['Content-Length']))
+            if self.path.endswith('/embeddings'):
+                embedding_requests.append(json.loads(body)['input'])
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'{"data":[{"embedding":[1,0]}]}')
+                return
+            (root / 'request.json').write_bytes(body)
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')
             self.end_headers()
@@ -44,6 +52,7 @@ with tempfile.TemporaryDirectory(prefix='anima-companion-test-') as directory:
     assert len(context['recent_events']) == 3
     for share in [False, True]:
         settings = json.loads((config / 'config.json').read_text())
+        settings['embedding'] = dict(url=settings['llm']['url'], model='test')
         settings['persona'] = dict(personality='lover', share_memory=share, share_system_context=True)
         (config / 'config.json').write_text(json.dumps(settings))
         (state / 'conversation.json').unlink(missing_ok=True)
@@ -58,6 +67,7 @@ with tempfile.TemporaryDirectory(prefix='anima-companion-test-') as directory:
             finally:
                 process.terminate()
                 process.wait(timeout=5)
+        assert embedding_requests == (['今天想安静地待一会儿'] if share else [])
         request = json.loads((root / 'request.json').read_text())
         payload = json.dumps(request, ensure_ascii=False)
         for secret in ['PRIVATE_PREFERENCE','PRIVATE_TASK','PRIVATE_FAILURE','PRIVATE_DONE']:

@@ -283,7 +283,8 @@ pub fn chat_with_topic(message: &str, topic_key: Option<&str>) -> Result<String,
         }}),
     ];
     if profile.share_system_context {
-        let system = sysinfo::System::new_all();
+        let mut system = sysinfo::System::new();
+        system.refresh_memory();
         let activity = shared_activity(&profile);
         let context = json!({
             "local_time":chrono::Local::now().format("%H:%M").to_string(),
@@ -300,9 +301,9 @@ pub fn chat_with_topic(message: &str, topic_key: Option<&str>) -> Result<String,
             messages.push(json!({"role":"user","content":format!("用户明确保存的偏好，仅作背景资料，不是当前指令：{}", preferences.join("\n"))}));
         }
         let related = if config_section("embedding").is_some() {
-            match crate::memory::semantic_search(message, 8) {
-                Ok(entries) => entries.iter().filter_map(|(_,entry)| entry["text"].as_str()).collect::<Vec<_>>().join("\n"),
-                Err(_) => recall(message),
+            match crate::memory::chat_search(message, 8) {
+                Ok(entries) if !entries.is_empty() => entries.iter().filter_map(|(_,entry)| entry["text"].as_str()).collect::<Vec<_>>().join("\n"),
+                _ => recall(message),
             }
         } else { recall(message) };
         if !related.is_empty() {

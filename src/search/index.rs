@@ -40,17 +40,22 @@ pub struct Index {
     pub building: AtomicBool,
 }
 impl Index {
-    pub fn start() -> Arc<Self> {
-        let cached = load_cache().unwrap_or_default();
-        let ready = !cached.is_empty();
-        let index = Arc::new(Self { entries: RwLock::new(cached), revision: AtomicUsize::new(1), building: AtomicBool::new(!ready) });
-        let worker = index.clone();
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self { entries: RwLock::new(Vec::new()), revision: AtomicUsize::new(0), building: AtomicBool::new(true) })
+    }
+    pub fn start(self: &Arc<Self>) {
+        let worker = self.clone();
         std::thread::spawn(move || {
-            // Cache warming is owned by the daemon. Opening search only loads the
-            // existing cache so the layer surface can appear immediately.
+            // Publish applications before decoding the full filesystem index.
+            let apps = applications();
+            if let Ok(mut current) = worker.entries.write() {
+                *current = apps;
+                worker.revision.fetch_add(1, Ordering::Relaxed);
+            }
+            // The daemon warms the cache. This worker only reads snapshots.
             let mut last = None;
             loop {
-            let Some(path) = cache_path() else { std::thread::sleep(Duration::from_secs(1)); continue; };
+                let Some(path) = cache_path() else { std::thread::sleep(Duration::from_secs(1)); continue; };
                 let next = load_cache_mtime(&path);
                 if next != last {
                     if let Some(entries) = load_cache() {
@@ -62,7 +67,6 @@ impl Index {
                 std::thread::sleep(Duration::from_secs(1));
             }
         });
-        index
     }
     pub fn search(&self, query: &str) -> Vec<Entry> {
         let query = query.trim().to_lowercase();
@@ -99,17 +103,19 @@ pub fn warm_cache() {
         let lock = fs::File::options().create(true).truncate(false).write(true).open(path.with_extension("lock"));
         let Ok(lock) = lock else { std::thread::sleep(Duration::from_secs(1)); continue; };
         if lock.try_lock().is_err() { std::thread::sleep(Duration::from_secs(5)); continue; }
-        let cached_count = load_cache().map_or(0, |entries| entries.len());
+        // Keep the previous snapshot until a rebuild finishes. Reading it here
+        // would duplicate the search worker's full JSON decode.
+        let cold = !path.exists();
         let mut entries = applications();
-        if entries.len() >= cached_count { save_cache(&entries); }
+        if cold { save_cache(&entries); }
         entries.extend(commands());
         entries.extend(build_records());
-        if entries.len() >= cached_count { save_cache(&entries); }
+        if cold { save_cache(&entries); }
         let (roots, excluded) = roots();
         let mut last_saved = Instant::now() - Duration::from_secs(2);
         walk(&roots, &excluded, |batch| {
             entries.extend(batch);
-            if entries.len() >= cached_count && last_saved.elapsed() >= Duration::from_secs(2) {
+            if cold && last_saved.elapsed() >= Duration::from_secs(2) {
                 save_cache(&entries);
                 last_saved = Instant::now();
             }

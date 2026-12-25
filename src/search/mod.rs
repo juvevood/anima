@@ -318,7 +318,7 @@ pub fn open() -> io::Result<()> {
         Err(error) => return Err(error),
     };
     socket.set_nonblocking(true)?;
-    let index = Index::start();
+    let index = Index::new();
     gpui_platform::application().run(move |cx: &mut App| {
         cx.spawn(async move |cx| {
             let mut current: Option<gpui::WindowHandle<Search>> = None;
@@ -327,6 +327,7 @@ pub fn open() -> io::Result<()> {
             loop {
                 let mut buffer = [0; 16];
                 let mut requested = initial;
+                let first_open = initial;
                 initial = false;
                 while socket.recv(&mut buffer).is_ok() { requested = true; }
                 if requested {
@@ -356,6 +357,7 @@ pub fn open() -> io::Result<()> {
                     }));
                     match opening.await { Ok(handle) => current = Some(handle), Err(error) => { eprintln!("Anima search: {error}"); let _ = cx.update(|cx| cx.quit()); break; } }
                 }
+                if first_open { index.start(); }
                 if let Some(window) = current {
                     let refresh_notifications = last_notification_refresh.elapsed() >= Duration::from_secs(1);
                     if refresh_notifications { last_notification_refresh = std::time::Instant::now(); }

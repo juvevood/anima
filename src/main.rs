@@ -44,6 +44,12 @@ fn main() -> ExitCode {
             Ok(status) => println!("{}", serde_json::to_string_pretty(&status).unwrap()),
             Err(error) => { eprintln!("暂无 presence 状态，请先启动 anima daemon：{error}"); return ExitCode::FAILURE; }
         },
+        Some("confirm-action") => {
+            let Ok((title, body)) = serde_json::from_reader::<_, (String, String)>(std::io::stdin().lock()) else {
+                return ExitCode::FAILURE;
+            };
+            if !notification::confirmation_dialog(&title, &body) { return ExitCode::FAILURE; }
+        }
         Some("reply") => companion::open(args.get(1).cloned()),
         Some("initiative") => {
             let preview = initiative::current(None).map(|topic| serde_json::json!({
