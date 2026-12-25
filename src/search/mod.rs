@@ -314,13 +314,18 @@ impl Render for Search {
                     window.paint_quad(fill(Bounds::new(origin + point(x, px(3.)), Size::new(px(1.5), px(22.))), accent));
                 }
             }).w_full().h(px(28.)));
+        let body = if self.tab == Tab::Chat {
+            chat.child(input_box).into_any_element()
+        } else if self.tab == Tab::Search {
+            input_box.child(results).into_any_element()
+        } else {
+            input_box.child(notices).into_any_element()
+        };
         div().size_full().p_1().child(div().size_full().rounded_xl().border_1().border_color(accent.opacity(0.5)).bg(base).text_color(text).font_family(crate::ui_font(window)).p_4().flex().flex_col().gap_3()
             .track_focus(&self.focus).on_key_down(cx.listener(Self::key))
             .child(div().flex().justify_between().text_size(px(15.)).font_weight(FontWeight::MEDIUM).text_color(muted).child("Anima 搜索").child("Alt+F"))
             .child(tabs)
-            .when(self.tab != Tab::Chat, |el| el.child(input_box.clone()))
-            .child(if self.tab == Tab::Search { results.into_any_element() } else if self.tab == Tab::Chat { chat.into_any_element() } else { notices.into_any_element() })
-            .when(self.tab == Tab::Chat, |el| el.child(input_box))
+            .child(body)
             .when(!self.error.is_empty(), |el| el.child(div().text_sm().text_color(rgb(0xe8a46e)).child(self.error.clone())))
             .child(div().text_size(px(12.)).text_color(muted).child(match self.tab {
                 Tab::Chat if conversation.pending => "Anima 正在回复…    Esc 关闭",
