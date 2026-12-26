@@ -344,11 +344,20 @@ impl Render for Search {
                 }
             }).w_full().h(px(28.)));
         let body = if self.tab == Tab::Chat {
-            chat.child(input_box).into_any_element()
+            div().flex_1().min_h_0().flex().flex_col()
+                .child(chat)
+                .child(input_box)
+                .into_any_element()
         } else if self.tab == Tab::Search {
-            results.child(input_box).into_any_element()
+            div().flex_1().min_h_0().flex().flex_col()
+                .child(results)
+                .child(input_box)
+                .into_any_element()
         } else {
-            notices.child(input_box).into_any_element()
+            div().flex_1().min_h_0().flex().flex_col()
+                .child(notices)
+                .child(input_box)
+                .into_any_element()
         };
         div().size_full().p_1().child(div().size_full().rounded_xl().border_1().border_color(accent.opacity(0.5)).bg(base).text_color(text).font_family(crate::ui_font(window)).p_4().flex().flex_col().gap_3()
             .track_focus(&self.focus).on_key_down(cx.listener(Self::key))
