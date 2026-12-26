@@ -305,7 +305,7 @@ impl Render for Search {
                 .child(div().h(px(12.)).w(px(260.)).rounded_md().bg(text.opacity(if self.cursor_visible { 0.11 } else { 0.055 })))
                 .child(div().h(px(12.)).w(px(120.)).rounded_md().bg(text.opacity(if self.cursor_visible { 0.08 } else { 0.04 }))));
         }
-        let mut notices = div().id("notifications").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap_2();
+        let mut notices = div().id("notifications").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.scroll).flex().flex_col().gap_2();
         if self.loading {
             for (i, (title_width, body_width)) in [(104., 286.), (132., 232.), (92., 304.)].into_iter().enumerate() {
                 notices = notices.child(div().id(format!("notice-skeleton-{i}")).flex_none().p_3().rounded_md().bg(text.opacity(0.04)).flex().flex_col().gap_2()
@@ -314,7 +314,7 @@ impl Render for Search {
                     .child(div().h(px(8.)).w(px(body_width + 48.)).rounded_md().bg(text.opacity(0.08))));
             }
         } else {
-            for notice in self.notifications.iter().rev() {
+            for notice in self.notifications.iter() {
                 let time = notice["time"].as_str().unwrap_or("").replace('T', " ").chars().take(16).collect::<String>();
                 notices = notices.child(div().flex_none().p_2().rounded_md().bg(text.opacity(0.04))
                     .child(div().text_size(px(12.)).text_color(muted).child(time))
@@ -327,7 +327,7 @@ impl Render for Search {
                 this.error.clear();
                 this.chat_scroll.scroll_to_bottom();
                 this.tab = Tab::Chat; this.input.clear(); this.selection=0..0; cx.notify(); })))
-            .child(div().id("tab-notifications").px_3().py_1().rounded_md().bg(if self.tab == Tab::Notifications { accent.opacity(0.25) } else { text.opacity(0.04) }).cursor_pointer().child("历史通知").on_click(cx.listener(|this,_,_,cx| { this.tab = Tab::Notifications; this.input.clear(); this.selection=0..0; this.loading = true; this.notifications = notification_history(); this.loading = false; cx.notify(); })));
+            .child(div().id("tab-notifications").px_3().py_1().rounded_md().bg(if self.tab == Tab::Notifications { accent.opacity(0.25) } else { text.opacity(0.04) }).cursor_pointer().child("历史通知").on_click(cx.listener(|this,_,_,cx| { this.tab = Tab::Notifications; this.input.clear(); this.selection=0..0; this.loading = true; this.notifications = notification_history(); this.loading = false; this.scroll.scroll_to_bottom(); cx.notify(); })));
         let input_box = div().id("query").p_3().rounded_lg().bg(text.opacity(0.04)).on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.focus.focus(window, cx)))
             .child(canvas(|_, _, _| (), move |bounds, _, window, cx| {
                 window.handle_input(&focus, ElementInputHandler::new(bounds, entity), cx);

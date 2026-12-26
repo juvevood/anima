@@ -4,6 +4,7 @@ mod affection;
 mod initiative;
 mod bus;
 mod cognition;
+mod calendar;
 mod companion;
 mod monitor;
 mod memory;

@@ -37,6 +37,12 @@
     "city_adcode": "",       // 六位行政区编码，例如成都 510100。
     "weather_reminders": false,
     "api_key": ""
+  },
+
+  // calendar 默认读取 Evolution 日历中的 iCalendar 文件。也可以指定单个 .ics 文件路径。
+  "calendar": {
+    "enabled": true,
+    "path": ""
   }
 
   // 固定 routines、automations 和 reminders 不需要配置。

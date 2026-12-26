@@ -472,7 +472,7 @@ pub fn notification_body(kind: &str, body: &str) -> String {
     let profile = Profile::load();
     if !profile.model_notifications { return body.to_owned(); }
     let context = match kind {
-        "greeting" => "今天第一次活动，简短问候",
+        "greeting" => "根据日历中的今日安排润色桌面开场问候。仅使用提供的事件时间与标题，不添加事件、地点、人物或其他安排。若没有安排，写一句轻松温暖的问候。",
         "break" => "到了用户设置的休息提醒时间",
         "night" => "已到深夜，提醒适时休息",
         "rest" => "五分钟休息计时结束",
@@ -480,7 +480,7 @@ pub fn notification_body(kind: &str, body: &str) -> String {
         "return" => "桌面在至少十分钟空闲后重新活跃，不推断用户离开原因",
         _ => return body.to_owned(),
     };
-    let prompt = format!("{} 根据事件写一句不超过 45 字的中文关怀。保持客观，避免虚构数据或提出系统操作。", profile.prompt());
+    let prompt = format!("{} 根据事件写一句不超过 65 字的中文关怀。保持客观，避免虚构数据或提出系统操作。", profile.prompt());
     let mut event = json!({"event":context,"fallback":body});
     if profile.share_system_context {
         let activity = recent_context();

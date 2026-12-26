@@ -660,7 +660,8 @@ pub fn run() {
             remember("greeting", &today);
             let name = crate::cognition::greeting_name();
             let title = if clock.hour() < 12 { "早上好" } else { "欢迎回来" };
-            let body = format!("{name}，见到你啦。今天按自己的节奏来，想聊什么都可以慢慢告诉我。 ");
+            let events = crate::calendar::today(clock.date_naive());
+            let body = format!("{name}，{}", crate::calendar::greeting(&events));
             pending.push_back(notice("calm", title, body, "今天首次检测到桌面活动。", "greeting", vec!["回顾昨天"]));
             if let Some(first) = memories().iter().find_map(|e| e["time"].as_str().map(str::to_owned)) {
                 if first.get(5..10) == today.get(5..10) && first.get(..10) != Some(today.as_str()) {
