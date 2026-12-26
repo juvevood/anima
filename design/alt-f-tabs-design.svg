@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="760" viewBox="0 0 1600 760">
+  <defs>
+    <linearGradient id="bg" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#0d1211"/><stop offset="1" stop-color="#18211e"/></linearGradient>
+    <linearGradient id="panel" x1="0" x2="0" y1="0" y2="1"><stop stop-color="#1b2723"/><stop offset="1" stop-color="#121917"/></linearGradient>
+    <linearGradient id="skeleton" x1="0" x2="1"><stop stop-color="#33443d"/><stop offset=".5" stop-color="#566c61"/><stop offset="1" stop-color="#33443d"/></linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="180%"><feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#000" flood-opacity=".38"/></filter>
+  </defs>
+  <rect width="1600" height="760" fill="url(#bg)"/>
+  <circle cx="785" cy="70" r="260" fill="#86b29c" opacity=".06"/>
+  <text x="72" y="78" fill="#eef6f0" font-family="sans-serif" font-size="30" font-weight="650">Alt+F 三个标签页设计稿</text>
+  <text x="72" y="112" fill="#9caf9f" font-family="sans-serif" font-size="16">统一底部搜索输入 · 首屏骨架屏 · 保持 Anima 的安静陪伴感</text>
+  <g transform="translate(70 150)">
+    <!-- panel 1 -->
+    <g filter="url(#shadow)">
+      <rect width="460" height="540" rx="22" fill="url(#panel)" stroke="#789c88" stroke-opacity=".55"/>
+      <text x="28" y="42" fill="#a8cdb8" font-family="sans-serif" font-size="14" font-weight="600">搜索</text>
+      <text x="360" y="42" fill="#82978b" font-family="sans-serif" font-size="13">Alt+F</text>
+      <g transform="translate(22 68)"><rect width="416" height="42" rx="12" fill="#293831"/><rect x="10" y="10" width="74" height="22" rx="11" fill="#83ad98" opacity=".22"/><text x="28" y="26" fill="#cfe7d7" font-family="sans-serif" font-size="13">搜索</text><text x="102" y="26" fill="#71877b" font-family="sans-serif" font-size="13">聊聊</text><text x="154" y="26" fill="#71877b" font-family="sans-serif" font-size="13">历史通知</text></g>
+      <g transform="translate(22 132)">
+        <rect width="416" height="62" rx="12" fill="#202d28"/><circle cx="28" cy="31" r="14" fill="#3e554a"/><rect x="56" y="18" width="178" height="10" rx="5" fill="url(#skeleton)"/><rect x="56" y="38" width="266" height="8" rx="4" fill="#33443d"/>
+        <rect y="74" width="416" height="62" rx="12" fill="#202d28"/><circle cx="28" cy="105" r="14" fill="#3e554a"/><rect x="56" y="92" width="124" height="10" rx="5" fill="url(#skeleton)"/><rect x="56" y="112" width="220" height="8" rx="4" fill="#33443d"/>
+        <rect y="148" width="416" height="62" rx="12" fill="#202d28"/><circle cx="28" cy="179" r="14" fill="#3e554a"/><rect x="56" y="166" width="204" height="10" rx="5" fill="url(#skeleton)"/><rect x="56" y="186" width="300" height="8" rx="4" fill="#33443d"/>
+        <rect y="222" width="416" height="62" rx="12" fill="#202d28"/><circle cx="28" cy="253" r="14" fill="#3e554a"/><rect x="56" y="240" width="154" height="10" rx="5" fill="url(#skeleton)"/><rect x="56" y="260" width="250" height="8" rx="4" fill="#33443d"/>
+      </g>
+      <g transform="translate(22 454)"><rect width="416" height="62" rx="14" fill="#25352e" stroke="#88b49c" stroke-opacity=".55"/><text x="20" y="37" fill="#80978a" font-family="sans-serif" font-size="14">搜索应用、文件、文件夹、命令、脚本或日志…</text></g>
+    </g>
+    <!-- panel 2 -->
+    <g transform="translate(500 0)" filter="url(#shadow)">
+      <rect width="460" height="540" rx="22" fill="url(#panel)" stroke="#789c88" stroke-opacity=".55"/>
+      <text x="28" y="42" fill="#a8cdb8" font-family="sans-serif" font-size="14" font-weight="600">聊聊</text><text x="360" y="42" fill="#82978b" font-family="sans-serif" font-size="13">Alt+F</text>
+      <g transform="translate(22 68)"><rect width="416" height="42" rx="12" fill="#293831"/><text x="28" y="26" fill="#71877b" font-family="sans-serif" font-size="13">搜索</text><rect x="78" y="10" width="74" height="22" rx="11" fill="#83ad98" opacity=".22"/><text x="98" y="26" fill="#cfe7d7" font-family="sans-serif" font-size="13">聊聊</text><text x="178" y="26" fill="#71877b" font-family="sans-serif" font-size="13">历史通知</text></g>
+      <g transform="translate(22 132)"><rect width="286" height="74" rx="14" fill="#202d28"/><rect x="18" y="18" width="170" height="10" rx="5" fill="url(#skeleton)"/><rect x="18" y="40" width="232" height="8" rx="4" fill="#33443d"/><rect x="130" y="98" width="286" height="74" rx="14" fill="#294139"/><rect x="148" y="116" width="156" height="10" rx="5" fill="url(#skeleton)"/><rect x="148" y="138" width="206" height="8" rx="4" fill="#466356"/><rect y="196" width="320" height="74" rx="14" fill="#202d28"/><rect x="18" y="214" width="194" height="10" rx="5" fill="url(#skeleton)"/><rect x="18" y="236" width="260" height="8" rx="4" fill="#33443d"/></g>
+      <g transform="translate(22 454)"><rect width="416" height="62" rx="14" fill="#25352e" stroke="#88b49c" stroke-opacity=".55"/><text x="20" y="37" fill="#80978a" font-family="sans-serif" font-size="14">和 Anima 聊聊…</text></g>
+    </g>
+    <!-- panel 3 -->
+    <g transform="translate(1000 0)" filter="url(#shadow)">
+      <rect width="460" height="540" rx="22" fill="url(#panel)" stroke="#789c88" stroke-opacity=".55"/>
+      <text x="28" y="42" fill="#a8cdb8" font-family="sans-serif" font-size="14" font-weight="600">历史通知</text><text x="360" y="42" fill="#82978b" font-family="sans-serif" font-size="13">Alt+F</text>
+      <g transform="translate(22 68)"><rect width="416" height="42" rx="12" fill="#293831"/><text x="28" y="26" fill="#71877b" font-family="sans-serif" font-size="13">搜索</text><text x="98" y="26" fill="#71877b" font-family="sans-serif" font-size="13">聊聊</text><rect x="158" y="10" width="106" height="22" rx="11" fill="#83ad98" opacity=".22"/><text x="176" y="26" fill="#cfe7d7" font-family="sans-serif" font-size="13">历史通知</text></g>
+      <g transform="translate(22 132)"><rect width="416" height="86" rx="14" fill="#202d28"/><rect x="18" y="16" width="104" height="8" rx="4" fill="#52675c"/><rect x="18" y="34" width="230" height="11" rx="5" fill="url(#skeleton)"/><rect x="18" y="56" width="320" height="8" rx="4" fill="#33443d"/><rect y="100" width="416" height="86" rx="14" fill="#202d28"/><rect x="18" y="116" width="112" height="8" rx="4" fill="#52675c"/><rect x="18" y="134" width="190" height="11" rx="5" fill="url(#skeleton)"/><rect x="18" y="156" width="280" height="8" rx="4" fill="#33443d"/><rect y="200" width="416" height="86" rx="14" fill="#202d28"/><rect x="18" y="216" width="92" height="8" rx="4" fill="#52675c"/><rect x="18" y="234" width="244" height="11" rx="5" fill="url(#skeleton)"/><rect x="18" y="256" width="300" height="8" rx="4" fill="#33443d"/></g>
+      <g transform="translate(22 454)"><rect width="416" height="62" rx="14" fill="#25352e" stroke="#88b49c" stroke-opacity=".55"/><text x="20" y="37" fill="#80978a" font-family="sans-serif" font-size="14">过滤历史通知…</text></g>
+    </g>
+  </g>
+</svg>

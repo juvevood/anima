@@ -101,20 +101,24 @@ struct Search {
     chat: gpui::Entity<Chat>,
     chat_scroll: gpui::ScrollHandle,
     notifications: Vec<Value>,
+    loading: bool,
     cursor_visible: bool,
 }
 impl Search {
     fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.tab != Tab::Search { self.generation += 1; }
-        if self.tab == Tab::Chat { cx.notify(); return; }
+        if self.tab == Tab::Chat { self.loading = false; cx.notify(); return; }
         if self.tab == Tab::Notifications {
+            self.loading = true;
             let query = self.input.trim().to_lowercase();
             self.notifications = notification_history().into_iter()
                 .filter(|value| query.is_empty() || format!("{} {} {}", value["notification_kind"], value["title"], value["text"]).to_lowercase().contains(&query))
                 .collect();
+            self.loading = false;
             cx.notify();
             return;
         }
+        self.loading = true;
         self.generation += 1;
         let generation = self.generation;
         let query = self.input.clone();
@@ -129,7 +133,12 @@ impl Search {
             if !this.read_with(cx, |this, _| this.generation == generation).unwrap_or(false) { return; }
             let results = cx.background_executor().spawn(async move { index.search(&query) }).await;
             let _ = this.update(cx, |this, cx| {
-                if this.generation == generation { this.results = results; this.selection = cursor..cursor; cx.notify(); }
+                if this.generation == generation {
+                    this.results = results;
+                    this.selection = cursor..cursor;
+                    this.loading = false;
+                    cx.notify();
+                }
             });
         }).detach();
         cx.notify();
@@ -263,14 +272,25 @@ impl Render for Search {
         let selection = self.selection.clone();
         let cursor_visible = self.cursor_visible;
         let mut results = div().id("results").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.scroll).flex().flex_col().gap_1();
-        for (i, entry) in self.results.iter().enumerate() {
-            results = results.child(div().id(i).flex_none().px_3().py_2().rounded_md().bg(if i == self.selected { accent.opacity(0.24) } else { base.opacity(0.) })
-                .cursor_pointer().on_click(cx.listener(move |this, _, _, cx| { this.selected = i; cx.notify(); }))
-                .child(div().flex().items_center().gap_3().child(div().size(px(30.)).flex_none().flex().items_center().justify_center().child(
-                    entry.icon.as_deref().and_then(|path| result_icon(path, window, cx))
-                        .unwrap_or_else(|| div().text_size(px(23.)).child(type_icon(entry)).into_any_element())))
-                    .child(div().flex_1().min_w_0().child(div().flex().justify_between().child(div().text_size(px(16.)).font_weight(FontWeight::MEDIUM).child(entry.name.clone())).child(div().text_size(px(13.)).text_color(muted).child(entry.kind.label())))
-                        .child(div().text_size(px(13.)).line_height(px(18.)).text_color(muted).overflow_hidden().whitespace_nowrap().child(format!("{}  ·  {}", entry.action, entry.detail))))));
+        if self.loading || self.index.building.load(Ordering::Relaxed) {
+            for (i, (name_width, detail_width)) in [(150., 236.), (112., 182.), (188., 268.), (138., 214.), (164., 246.)].into_iter().enumerate() {
+                results = results.child(div().id(format!("skeleton-{i}")).flex_none().px_3().py_2().rounded_md().bg(text.opacity(0.035))
+                    .child(div().flex().items_center().gap_3()
+                        .child(div().size(px(30.)).flex_none().rounded_full().bg(text.opacity(0.11)))
+                        .child(div().flex_1().min_w_0().flex().flex_col().gap_2()
+                            .child(div().h(px(10.)).w(px(name_width)).rounded_md().bg(text.opacity(0.13)))
+                            .child(div().h(px(8.)).w(px(detail_width)).rounded_md().bg(text.opacity(0.08))))));
+            }
+        } else {
+            for (i, entry) in self.results.iter().enumerate() {
+                results = results.child(div().id(i).flex_none().px_3().py_2().rounded_md().bg(if i == self.selected { accent.opacity(0.24) } else { base.opacity(0.) })
+                    .cursor_pointer().on_click(cx.listener(move |this, _, _, cx| { this.selected = i; cx.notify(); }))
+                    .child(div().flex().items_center().gap_3().child(div().size(px(30.)).flex_none().flex().items_center().justify_center().child(
+                        entry.icon.as_deref().and_then(|path| result_icon(path, window, cx))
+                            .unwrap_or_else(|| div().text_size(px(23.)).child(type_icon(entry)).into_any_element())))
+                        .child(div().flex_1().min_w_0().child(div().flex().justify_between().child(div().text_size(px(16.)).font_weight(FontWeight::MEDIUM).child(entry.name.clone())).child(div().text_size(px(13.)).text_color(muted).child(entry.kind.label())))
+                            .child(div().text_size(px(13.)).line_height(px(18.)).text_color(muted).overflow_hidden().whitespace_nowrap().child(format!("{}  ·  {}", entry.action, entry.detail))))));
+            }
         }
         let result_count = self.results.len();
         if result_count == 0 && !self.input.trim().is_empty() {
@@ -286,19 +306,28 @@ impl Render for Search {
                 .child(div().h(px(12.)).w(px(120.)).rounded_md().bg(text.opacity(if self.cursor_visible { 0.08 } else { 0.04 }))));
         }
         let mut notices = div().id("notifications").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap_2();
-        for notice in self.notifications.iter().rev() {
-            let time = notice["time"].as_str().unwrap_or("").replace('T', " ").chars().take(16).collect::<String>();
-            notices = notices.child(div().flex_none().p_2().rounded_md().bg(text.opacity(0.04))
-                .child(div().text_size(px(12.)).text_color(muted).child(time))
-                .child(div().text_size(px(15.)).font_weight(FontWeight::MEDIUM).child(notice["title"].as_str().or_else(|| notice["text"].as_str()).unwrap_or("通知").to_owned()))
-                .when(notice["title"].as_str().is_some(), |card| card.child(div().mt_1().text_size(px(14.)).line_height(px(20.)).child(notice["text"].as_str().unwrap_or("").to_owned()))));
+        if self.loading {
+            for (i, (title_width, body_width)) in [(104., 286.), (132., 232.), (92., 304.)].into_iter().enumerate() {
+                notices = notices.child(div().id(format!("notice-skeleton-{i}")).flex_none().p_3().rounded_md().bg(text.opacity(0.04)).flex().flex_col().gap_2()
+                    .child(div().h(px(8.)).w(px(title_width)).rounded_md().bg(text.opacity(0.11)))
+                    .child(div().h(px(11.)).w(px(body_width)).rounded_md().bg(text.opacity(0.13)))
+                    .child(div().h(px(8.)).w(px(body_width + 48.)).rounded_md().bg(text.opacity(0.08))));
+            }
+        } else {
+            for notice in self.notifications.iter().rev() {
+                let time = notice["time"].as_str().unwrap_or("").replace('T', " ").chars().take(16).collect::<String>();
+                notices = notices.child(div().flex_none().p_2().rounded_md().bg(text.opacity(0.04))
+                    .child(div().text_size(px(12.)).text_color(muted).child(time))
+                    .child(div().text_size(px(15.)).font_weight(FontWeight::MEDIUM).child(notice["title"].as_str().or_else(|| notice["text"].as_str()).unwrap_or("通知").to_owned()))
+                    .when(notice["title"].as_str().is_some(), |card| card.child(div().mt_1().text_size(px(14.)).line_height(px(20.)).child(notice["text"].as_str().unwrap_or("").to_owned()))));
+            }
         }
         let tabs = div().flex().gap_1().child(div().id("tab-search").px_3().py_1().rounded_md().bg(if self.tab == Tab::Search { accent.opacity(0.25) } else { text.opacity(0.04) }).cursor_pointer().child("搜索").on_click(cx.listener(|this,_,_,cx| { this.tab = Tab::Search; this.input.clear(); this.selection=0..0; this.refresh(cx); })))
             .child(div().id("tab-chat").px_3().py_1().rounded_md().bg(if self.tab == Tab::Chat { accent.opacity(0.25) } else { text.opacity(0.04) }).cursor_pointer().child("聊聊").on_click(cx.listener(|this,_,_,cx| { this.generation += 1;
                 this.error.clear();
                 this.chat_scroll.scroll_to_bottom();
                 this.tab = Tab::Chat; this.input.clear(); this.selection=0..0; cx.notify(); })))
-            .child(div().id("tab-notifications").px_3().py_1().rounded_md().bg(if self.tab == Tab::Notifications { accent.opacity(0.25) } else { text.opacity(0.04) }).cursor_pointer().child("历史通知").on_click(cx.listener(|this,_,_,cx| { this.tab = Tab::Notifications; this.input.clear(); this.selection=0..0; this.notifications = notification_history(); cx.notify(); })));
+            .child(div().id("tab-notifications").px_3().py_1().rounded_md().bg(if self.tab == Tab::Notifications { accent.opacity(0.25) } else { text.opacity(0.04) }).cursor_pointer().child("历史通知").on_click(cx.listener(|this,_,_,cx| { this.tab = Tab::Notifications; this.input.clear(); this.selection=0..0; this.loading = true; this.notifications = notification_history(); this.loading = false; cx.notify(); })));
         let input_box = div().id("query").p_3().rounded_lg().bg(text.opacity(0.04)).on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.focus.focus(window, cx)))
             .child(canvas(|_, _, _| (), move |bounds, _, window, cx| {
                 window.handle_input(&focus, ElementInputHandler::new(bounds, entity), cx);
@@ -317,9 +346,9 @@ impl Render for Search {
         let body = if self.tab == Tab::Chat {
             chat.child(input_box).into_any_element()
         } else if self.tab == Tab::Search {
-            input_box.child(results).into_any_element()
+            results.child(input_box).into_any_element()
         } else {
-            input_box.child(notices).into_any_element()
+            notices.child(input_box).into_any_element()
         };
         div().size_full().p_1().child(div().size_full().rounded_xl().border_1().border_color(accent.opacity(0.5)).bg(base).text_color(text).font_family(crate::ui_font(window)).p_4().flex().flex_col().gap_3()
             .track_focus(&self.focus).on_key_down(cx.listener(Self::key))
@@ -401,7 +430,7 @@ pub fn open() -> io::Result<()> {
                         let entity = cx.new(|cx| {
                             let revision = index.revision.load(Ordering::Relaxed);
                             let notifications = notification_history();
-                            let mut search = Search { focus, input: String::new(), selection: 0..0, marked: None, index, results: Vec::new(), selected: 0, revision, generation: 0, error: String::new(), scroll: gpui::ScrollHandle::new(), tab: Tab::Search, chat: chat.clone(), chat_scroll: gpui::ScrollHandle::new(), notifications, cursor_visible: true };
+                            let mut search = Search { focus, input: String::new(), selection: 0..0, marked: None, index, results: Vec::new(), selected: 0, revision, generation: 0, error: String::new(), scroll: gpui::ScrollHandle::new(), tab: Tab::Search, chat: chat.clone(), chat_scroll: gpui::ScrollHandle::new(), notifications, loading: true, cursor_visible: true };
                             if !chat.read(cx).pending {
                                 chat.update(cx, |chat, _| {
                                     chat.messages = crate::cognition::history().into_iter()
