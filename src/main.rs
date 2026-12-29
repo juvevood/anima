@@ -71,12 +71,12 @@ fn main() -> ExitCode {
         Some("daemon") => monitor::run(),
         Some("event-popup" | "topic-popup") if args.len() >= 6 => {
             monitor::remember("emotion", &args[2]);
-            if let Err(error) = memory::append_notification(&args[1], &args[3], &args[4]) {
-                eprintln!("Anima notification history: {error}");
-            }
             let body = if args[0] == "topic-popup" {
                 args[4].clone()
             } else { cognition::notification_body(&args[1], &args[4]) };
+            if let Err(error) = memory::append_notification(&args[1], &args[3], &body) {
+                eprintln!("Anima notification history: {error}");
+            }
             return ExitCode::from(notification::show_card(&args[2], &args[3], &body, &args[5], 18000, args[6..].to_vec()) as u8);
         },
         Some("companion") if args.len() >= 5 => return ExitCode::from(notification::show_card(&args[1], &args[2], &args[3], &args[4], 18000, args[5..].to_vec()) as u8),

@@ -158,7 +158,7 @@ pub fn greeting(events: &[Event]) -> String {
             else { event.start.map(|start| start.format("%H:%M").to_string()).unwrap_or_default() };
         format!("{time} {}", event.summary)
     }).collect::<Vec<_>>().join("；");
-    format!("今天的日程有：{agenda}。请结合这些真实安排，写一句简短温馨的中文开场，语气体贴自然，提醒用户从容开始，不增添日历里没有的信息。")
+    format!("今天的日程有：{agenda}。愿你从容地开始新的一天。")
 }
 
 #[cfg(test)]
@@ -170,7 +170,7 @@ mod tests {
         let rows = parse_ics(input, "2026-12-26".parse().unwrap());
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].summary, "和团队一起讨论");
-        assert!(greeting(&rows).contains("09:30 和团队一起讨论"));
+        assert_eq!(greeting(&rows), "今天的日程有：09:30 和团队一起讨论。愿你从容地开始新的一天。");
     }
 
     #[test]
