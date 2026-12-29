@@ -26,7 +26,6 @@ nix run github:juvevood/anima -- search
 ```nix
 anima = {
   url = "github:juvevood/anima";
-  inputs.nixpkgs.follows = "nixpkgs";
 };
 ```
 

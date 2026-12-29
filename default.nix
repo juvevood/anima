@@ -1,7 +1,4 @@
-{pkgs, lib, rust-overlay, ...}: let
-  rust-bin = (pkgs.extend rust-overlay.overlays.default).rust-bin;
-  anima = pkgs.callPackage ./package.nix { inherit rust-bin; };
-in {
+{lib, anima}: {
   home.packages = [anima];
   programs.zed-editor.userTasks = [
     { label = "Anima: Cargo build"; command = "anima"; args = ["run" "cargo" "build"]; }

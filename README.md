@@ -26,7 +26,6 @@ Add Anima to your flake inputs.
 ```nix
 anima = {
   url = "github:juvevood/anima";
-  inputs.nixpkgs.follows = "nixpkgs";
 };
 ```
 

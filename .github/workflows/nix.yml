@@ -3,12 +3,37 @@ name: Nix
 on:
   push:
     branches: [main]
+  schedule:
+    - cron: '17 3 * * 1'
 
 permissions:
   contents: read
 
 jobs:
+  update:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      revision: ${{ steps.lock.outputs.revision }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - id: lock
+        run: |
+          nix flake update
+          if ! git diff --quiet -- flake.lock; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "chore: update Nix inputs" -- flake.lock
+            git push origin HEAD:main
+          fi
+          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: update
+    if: always() && !cancelled() && (needs.update.result == 'success' || needs.update.result == 'skipped')
     strategy:
       fail-fast: false
       matrix:
@@ -16,6 +41,9 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.update.outputs.revision || github.sha }}
+          persist-credentials: false
 
       - uses: cachix/install-nix-action@v31
         with:
@@ -27,17 +55,8 @@ jobs:
           name: anima
           skipPush: true
 
-      - name: Build package with the Home Manager nixpkgs revision
-        shell: bash
-        run: |
-          NIXPKGS_REV="$(
-            curl -fsSL --retry 3 --max-time 30 \
-              https://codeberg.org/juvevood/nixos-dotfiles/raw/branch/master/flake.lock |
-              jq -er '.nodes[.nodes[.root].inputs.nixpkgs].locked.rev | select(test("^[0-9a-f]{40}$"))'
-          )"
-          echo "Home Manager nixpkgs revision is $NIXPKGS_REV"
-          nix build -L .#default --override-input nixpkgs "github:NixOS/nixpkgs/${NIXPKGS_REV}"
-          echo "Built $(readlink -f result)"
+      - name: Build locked package
+        run: nix build -L --no-update-lock-file .#default
 
       - name: Push to Cachix
         env:
