@@ -28,10 +28,14 @@ jobs:
           skipPush: true
 
       - name: Build package with the Home Manager nixpkgs revision
-        env:
-          # Keep this aligned with nixpkgs.locked.rev in nixos-dotfiles/flake.lock.
-          NIXPKGS_REV: 23bf3288d87fd6d46b0f2ef6e7050b770839f5d6
+        shell: bash
         run: |
+          NIXPKGS_REV="$(
+            curl -fsSL --retry 3 --max-time 30 \
+              https://codeberg.org/juvevood/nixos-dotfiles/raw/branch/master/flake.lock |
+              jq -er '.nodes[.nodes[.root].inputs.nixpkgs].locked.rev | select(test("^[0-9a-f]{40}$"))'
+          )"
+          echo "Home Manager nixpkgs revision is $NIXPKGS_REV"
           nix build -L .#default --override-input nixpkgs "github:NixOS/nixpkgs/${NIXPKGS_REV}"
           echo "Built $(readlink -f result)"
 
