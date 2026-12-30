@@ -16,8 +16,8 @@ const HEADER_HEIGHT: f32 = 20.;
 const BODY_GAP: f32 = 4.;
 const FOOTER_GAP: f32 = 4.;
 const FOOTER_HEIGHT: f32 = 18.;
-const ACTION_GAP: f32 = 4.;
-const ACTION_HEIGHT: f32 = 18.;
+const ACTION_GAP: f32 = 6.;
+const ACTION_HEIGHT: f32 = 24.;
 const CARD_RADIUS: f32 = 10.;
 const CONTENT_WIDTH: f32 = WIDTH - 2. * RIM_WIDTH - 2. * PADDING_X;
 
@@ -242,7 +242,7 @@ impl Card {
         let actions = if self.actions.is_empty() {
             0.
         } else {
-            self.actions.len().div_ceil(2) as f32 * (ACTION_HEIGHT + ACTION_GAP)
+            ACTION_GAP + self.actions.len().div_ceil(2) as f32 * (ACTION_HEIGHT + ACTION_GAP)
         };
         16. + 2. * RIM_WIDTH + 2. * PADDING_Y + HEADER_HEIGHT + body + FOOTER_GAP + FOOTER_HEIGHT + reason + actions
     }
@@ -272,22 +272,33 @@ impl Render for Card {
             || self.reason_since.elapsed() < Duration::from_millis(220) {
             window.request_animation_frame();
         }
-        let mut buttons = div().flex().flex_wrap().gap(px(ACTION_GAP));
-        for (index, label) in self.actions.iter().enumerate() {
-            buttons = buttons.child(
-                div().id(("action", index))
-                    .w(px((CONTENT_WIDTH - ACTION_GAP) / 2.))
-                    .h(px(ACTION_HEIGHT)).flex().items_center()
-                    .text_size(px(12.)).text_color(muted)
-                    .cursor_pointer().text_ellipsis().child(label.clone())
-                    .hover(|style| style.text_color(foreground))
-                    .on_click(cx.listener(move |card, _, _, cx| {
-                        card.close(10 + index as i32, cx);
-                    })),
-            );
+        let base = rgb(self.background);
+        let button_fill = base.blend(foreground.opacity(0.06));
+        // Explicit rows keep the measured height stable even with long action labels.
+        let mut buttons = div().flex().flex_col().gap(px(ACTION_GAP));
+        for (row_index, labels) in self.actions.chunks(2).enumerate() {
+            let mut row = div().flex().justify_end().gap(px(ACTION_GAP));
+            let max_width = if labels.len() == 1 { CONTENT_WIDTH } else { (CONTENT_WIDTH - ACTION_GAP) / 2. };
+            for (column, label) in labels.iter().enumerate() {
+                let index = row_index * 2 + column;
+                row = row.child(
+                    div().id(("action", index)).flex_none()
+                        .min_w(px(48.)).max_w(px(max_width)).h(px(ACTION_HEIGHT)).px(px(11.))
+                        .flex().items_center().justify_center().cursor_pointer()
+                        .rounded(px(5.)).border_1().border_color(rgba(0))
+                        .bg(button_fill).text_size(px(12.)).text_color(foreground)
+                        .hover(|style| style.bg(button_fill.blend(accent.opacity(0.20)))
+                            .border_color(accent.opacity(0.65)))
+                        .active(|style| style.bg(button_fill.blend(accent.opacity(0.34))))
+                        .child(div().min_w_0().text_ellipsis().child(label.clone()))
+                        .on_click(cx.listener(move |card, _, _, cx| {
+                            card.close(10 + index as i32, cx);
+                        })),
+                );
+            }
+            buttons = buttons.child(row);
         }
 
-        let base = rgb(self.background);
         let border_base = base.blend(foreground.opacity(0.15));
         div().size_full().p(px(8.)).opacity(opacity).child(
             // The gradient surround forms the illuminated breathing rim.
@@ -334,7 +345,7 @@ impl Render for Card {
                                 .child(body.element()),
                         ))
                         .when(!self.actions.is_empty(), |element| element.child(
-                            buttons.mt(px(ACTION_GAP)).flex_none(),
+                            buttons.mt(px(ACTION_GAP)).mb(px(ACTION_GAP)).flex_none(),
                         ))
                         .child(
                             div().mt(px(FOOTER_GAP)).h(px(FOOTER_HEIGHT)).flex_none().flex().items_center().justify_between()
