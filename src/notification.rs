@@ -111,6 +111,7 @@ fn chart(reason: &str, accent: Rgba) -> impl IntoElement {
 }
 
 struct Card {
+    approval: bool,
     title: String,
     body: String,
     reason: String,
@@ -217,7 +218,7 @@ impl Card {
     }
 
     fn body_layout(&self, window: &Window) -> TextBlock {
-        TextBlock::new(window, &self.body, 13., 18., 2,
+        TextBlock::new(window, &self.body, 13., 18., if self.approval { 10 } else { 2 },
             rgb(self.background).blend(rgb(self.foreground).opacity(0.88)))
     }
 
@@ -386,6 +387,15 @@ pub fn popup(mood: &str, title: &str, body: &str, source: &str, timeout: u64, ac
 }
 
 pub fn show_card(mood: &str, title: &str, body: &str, reason: &str, timeout: u64, actions: Vec<String>) -> i32 {
+    run_card(mood, title, body, reason, timeout, actions, false)
+}
+
+pub fn approval_card(body: &str, reason: &str) -> i32 {
+    run_card("alert", "Codex 请求授权", body, reason, 55000,
+        vec!["终端处理".into(), "允许一次".into(), "拒绝".into()], true)
+}
+
+fn run_card(mood: &str, title: &str, body: &str, reason: &str, timeout: u64, actions: Vec<String>, approval: bool) -> i32 {
     if std::env::var_os("ANIMA_SOUND_DIR").is_some() && std::env::var_os("ANIMA_MUTE").is_none() {
         let sound = match mood { "joy" => "complete.oga", "alert" | "urgent" => "dialog-warning.oga", "care" => "message.oga", _ => "" };
         if !sound.is_empty() {
@@ -405,6 +415,7 @@ pub fn show_card(mood: &str, title: &str, body: &str, reason: &str, timeout: u64
     let result = Arc::new(AtomicI32::new(0));
     let (background, foreground) = theme();
     let card = Card {
+        approval,
         title: title.into(), body: body.into(), reason: reason.into(),
         time: chrono::Local::now().format("%H:%M").to_string(), reason_open: false, accent, cycle,
         settled, actions, result: result.clone(), start: Instant::now(),
@@ -432,7 +443,11 @@ pub fn show_card(mood: &str, title: &str, body: &str, reason: &str, timeout: u64
                 ..Default::default()
             },
             |window, cx| {
-                let height = card.height(&card.body_layout(window), &card.reason_layout(window));
+                let body = card.body_layout(window);
+                if card.approval && (body.lines.is_empty() || body.height > body.visible_height) {
+                    cx.quit();
+                }
+                let height = card.height(&body, &card.reason_layout(window));
                 window.resize(Size::new(px(WIDTH + 16.), px(height)));
                 cx.new(|_| card)
             },
@@ -455,6 +470,7 @@ pub fn show_card(mood: &str, title: &str, body: &str, reason: &str, timeout: u64
     });
     // Avoid mapping the reply while the notification layer is fading out.
     let code = result.load(Ordering::Relaxed);
+    if approval { return code; }
     if code == REPLY_WITHOUT_TOPIC {
         crate::companion::launch(None);
         return 0;

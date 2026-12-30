@@ -46,3 +46,13 @@ To bypass the model, run `anima weather` or `anima weather 成都 --forecast`, o
 Set `amap.city_adcode` to a six-digit code (e.g. `"510100"` for Chengdu) to pin the default city. Manual queries otherwise use public IP location. Naming another city only overrides that query.
 
 With `amap.weather_reminders` and `persona.reminders` enabled, the daemon checks the pinned city at startup and hourly. It checks Amap conditions and recent National Meteorological Center warnings for the city and its districts. No pinned city means no polling. Notices respect quiet hours and suppress repeat risks for six hours. The public feed can be delayed or incomplete; keep official alerts enabled.
+
+### Codex approvals
+
+Register `/absolute/path/to/anima codex-approve` as a synchronous command hook for
+`PermissionRequest` matching `Bash` in `~/.codex/hooks.json`. Set the timeout to 65
+seconds and review trust in Codex with `/hooks`. Each native card shows the working
+directory and command. Allow and deny apply to one request. Dismissal, terminal
+handoff, the 55-second timeout, multiline or oversized commands, and an inactive
+or locked logind session leave the decision to Codex. This hook is independent
+of the `codex-notify` turn completion handler.

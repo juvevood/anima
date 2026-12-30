@@ -4,6 +4,18 @@ use zbus::zvariant::OwnedValue;
 const PATH: &str = "/org/freedesktop/Notifications";
 const INTERFACE: &str = "org.freedesktop.Notifications";
 
+// The desktop notification protocol permits an empty label on the default action.
+// Keep the original key for ActionInvoked and only change the displayed text.
+fn action_label(key: &str, label: &str) -> String {
+    if !label.trim().is_empty() {
+        label.to_owned()
+    } else if key == "default" {
+        "打开".into()
+    } else {
+        "操作".into()
+    }
+}
+
 struct Notice {
     id: u32,
     app: String,
@@ -97,7 +109,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 let timeout = if notice.timeout < 0 { 8000 } else { notice.timeout };
                 let mut command = Command::new(std::env::current_exe()?);
                 command.args(["popup", &notice.mood, &notice.title, &notice.body, &notice.app, &timeout.to_string()]);
-                command.args(notice.actions.chunks_exact(2).take(4).map(|pair| &pair[1]));
+                command.args(notice.actions.chunks_exact(2).take(4).map(|pair| action_label(&pair[0], &pair[1])));
                 match command.spawn() {
                     Ok(child) => state.active = Some((notice, child)),
                     Err(error) => { eprintln!("{error}"); conn.emit_signal(None::<&str>, PATH, INTERFACE, "NotificationClosed", &(notice.id, 4u32))?; }
@@ -106,5 +118,17 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         drop(state);
         std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::action_label;
+
+    #[test]
+    fn notification_actions_have_visible_labels() {
+        assert_eq!(action_label("default", ""), "打开");
+        assert_eq!(action_label("reply", "  "), "操作");
+        assert_eq!(action_label("default", "查看详情"), "查看详情");
     }
 }

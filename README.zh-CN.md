@@ -109,3 +109,20 @@ Anima 的陪伴由本地规则、记忆和配置的模型共同实现。它不�
 ```sh
 python3 tests/companion-integration.py /path/to/anima
 ```
+
+### Codex 授权通知
+
+在 `~/.codex/hooks.json` 的 `hooks` 中加入以下规则，保留已有的其他 Hook。请使用已安装的 Anima 绝对路径，并在 Codex 的 `/hooks` 中检查信任状态。
+
+```json
+{
+  "hooks": {
+    "PermissionRequest": [{
+      "matcher": "Bash",
+      "hooks": [{"type": "command", "command": "/home/juve/.nix-profile/bin/anima codex-approve", "timeout": 65}]
+    }]
+  }
+}
+```
+
+每个请求使用独立的原生卡片。点击「允许一次」或「拒绝」会向 Codex 返回本次决定。点击「终端处理」、关闭、等待 55 秒、命令过长或含换行时，交回 Codex 处理。需要活动的图形会话，并且登录管理器须报告会话未锁定。授权命令和目录会显示在屏幕上。此功能独立于回合结束通知 `codex-notify`。
