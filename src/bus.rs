@@ -46,6 +46,9 @@ impl Notifications {
     #[allow(clippy::too_many_arguments)]
     fn notify(&self, app_name: String, replaces_id: u32, app_icon: String, summary: String, body: String, actions: Vec<String>, hints: HashMap<String, OwnedValue>, expire_timeout: i32) -> u32 {
         let _ = app_icon;
+        if let Err(error) = crate::memory::append_notification(&app_name, &summary, &body) {
+            eprintln!("Anima notification history: {error}");
+        }
         let mut state = self.0.0.lock().unwrap();
         let existing = replaces_id != 0 && (state.queue.iter().any(|n| n.id == replaces_id) || state.active.as_ref().is_some_and(|(n, _)| n.id == replaces_id));
         let id = if existing { replaces_id } else { state.next = state.next.wrapping_add(1).max(1); state.next };
@@ -83,9 +86,19 @@ impl Notifications {
     async fn action_invoked(emitter: &zbus::object_server::SignalEmitter<'_>, id: u32, action_key: &str) -> zbus::Result<()>;
 }
 
+pub(crate) fn history_lock() -> std::io::Result<std::fs::File> {
+    std::fs::File::options().write(true).create(true).truncate(false)
+        .open(crate::monitor::state_dir()?.join("notification-server.lock"))
+}
+
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let state = Arc::new((Mutex::new(State::default()), Condvar::new()));
     let conn = zbus::blocking::connection::Builder::session()?.serve_at(PATH, Notifications(state.clone()))?.name(INTERFACE)?.build()?;
+    // The passive monitor only records notifications handled by other servers.
+    let _history_lock = history_lock().and_then(|file| {
+        file.lock()?;
+        Ok(file)
+    }).inspect_err(|error| eprintln!("Anima history lock: {error}"));
     loop {
         let mut guard = state.0.lock().unwrap();
         while guard.active.is_none() && guard.queue.is_empty() {
@@ -108,7 +121,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(notice) = state.queue.pop_front() {
                 let timeout = if notice.timeout < 0 { 8000 } else { notice.timeout };
                 let mut command = Command::new(std::env::current_exe()?);
-                command.args(["popup", &notice.mood, &notice.title, &notice.body, &notice.app, &timeout.to_string()]);
+                command.env("ANIMA_HISTORY_RECORDED", "1").args(["popup", &notice.mood, &notice.title, &notice.body, &notice.app, &timeout.to_string()]);
                 command.args(notice.actions.chunks_exact(2).take(4).map(|pair| action_label(&pair[0], &pair[1])));
                 match command.spawn() {
                     Ok(child) => state.active = Some((notice, child)),

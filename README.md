@@ -50,9 +50,10 @@ With `amap.weather_reminders` and `persona.reminders` enabled, the daemon checks
 ### Codex approvals
 
 Register `/absolute/path/to/anima codex-approve` as a synchronous command hook for
-`PermissionRequest` matching `Bash` in `~/.codex/hooks.json`. Set the timeout to 65
-seconds and review trust in Codex with `/hooks`. Each native card shows the working
+`PermissionRequest` matching `Bash` in `~/.codex/hooks.json`. Review trust in Codex with `/hooks`.
+Anima keeps notifications with action buttons open, including D-Bus notifications
+and Codex approvals. Codex can still terminate the hook at its configured timeout. Each native card shows the working
 directory and command. Allow and deny apply to one request. Dismissal, terminal
-handoff, the 55-second timeout, multiline or oversized commands, and an inactive
+handoff, multiline or oversized commands, and an inactive
 or locked logind session leave the decision to Codex. This hook is independent
 of the `codex-notify` turn completion handler.

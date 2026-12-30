@@ -27,6 +27,7 @@ pub fn watch_notifications() -> io::Result<()> {
     let dir = crate::monitor::state_dir()?;
     let lock = std::fs::File::options().create(true).truncate(false).write(true).open(dir.join("desktop-notification-watcher.lock"))?;
     if lock.try_lock().is_err() { return Ok(()); }
+    let server = crate::bus::history_lock()?;
     loop {
         let child = Command::new("dbus-monitor")
             .args(["--session", "type='method_call',interface='org.freedesktop.Notifications',member='Notify'"])
@@ -48,6 +49,12 @@ pub fn watch_notifications() -> io::Result<()> {
                     let app = &fields[0];
                     let title = &fields[2];
                     let body = &fields[3];
+                    if server.try_lock().is_ok() {
+                        server.unlock()?;
+                    } else {
+                        watching = false;
+                        continue;
+                    }
                     if !title.is_empty() || !body.is_empty() {
                         if let Err(error) = crate::memory::append_notification(app, title, body) {
                             eprintln!("Anima desktop notification history: {error}");

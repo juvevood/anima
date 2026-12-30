@@ -382,6 +382,11 @@ impl Render for Card {
 }
 
 pub fn popup(mood: &str, title: &str, body: &str, source: &str, timeout: u64, actions: Vec<String>) -> i32 {
+    if !actions.is_empty() && std::env::var_os("ANIMA_HISTORY_RECORDED").is_none() {
+        if let Err(error) = crate::memory::append_notification(source, title, body) {
+            eprintln!("Anima notification history: {error}");
+        }
+    }
     let reason = format!("来自 {} 的系统通知。", if source.is_empty() { "未知应用" } else { source });
     show_card(mood, title, body, &reason, timeout, actions)
 }
@@ -391,7 +396,12 @@ pub fn show_card(mood: &str, title: &str, body: &str, reason: &str, timeout: u64
 }
 
 pub fn approval_card(body: &str, reason: &str) -> i32 {
-    run_card("alert", "Codex 请求授权", body, reason, 55000,
+    // Approval commands and working directories can contain secrets.
+    let title = "Codex 请求授权";
+    if let Err(error) = crate::memory::append_notification("codex-approve", title, "请求执行 Bash 命令（已隐藏命令和工作目录）") {
+        eprintln!("Anima notification history: {error}");
+    }
+    run_card("alert", title, body, reason, 0,
         vec!["终端处理".into(), "允许一次".into(), "拒绝".into()], true)
 }
 
@@ -414,6 +424,7 @@ fn run_card(mood: &str, title: &str, body: &str, reason: &str, timeout: u64, act
     };
     let result = Arc::new(AtomicI32::new(0));
     let (background, foreground) = theme();
+    let auto_close = actions.is_empty() && timeout > 0;
     let card = Card {
         approval,
         title: title.into(), body: body.into(), reason: reason.into(),
@@ -462,7 +473,7 @@ fn run_card(mood: &str, title: &str, body: &str, reason: &str, timeout: u64, act
             return;
             }
         };
-        if timeout > 0 {
+        if auto_close {
             cx.background_executor().timer(Duration::from_millis(timeout)).await;
             let _ = cx.update(|cx| window.update(cx, |card, _, cx| card.close(0, cx)));
         }
